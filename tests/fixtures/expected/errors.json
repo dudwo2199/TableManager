@@ -1,0 +1,5 @@
+{
+  "ERR_EMPTY_FIELD": "Main — C열: 필드명(4행)이 비어 있음",
+  "ERR_DUP_FIELD": "Main — 필드명 중복: id (A열, C열)",
+  "ERR_ONLY_DEF": "변환할 시트 없음 (def만 있음)"
+}
