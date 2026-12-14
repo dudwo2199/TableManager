@@ -77,8 +77,18 @@ export async function openWorkspace(root: FileSystemDirectoryHandle): Promise<Wo
 
 async function writeText(dir: FileSystemDirectoryHandle, fileName: string, text: string): Promise<void> {
   const w = await (await dir.getFileHandle(fileName, { create: true })).createWritable();
-  await w.write(text);
-  await w.close();
+  try {
+    await w.write(text);
+    await w.close();
+  } catch (e) {
+    // 열린 채로 두면 .crswap 임시 파일이 남고 파일이 잠긴다.
+    try {
+      await w.abort();
+    } catch {
+      /* 무시 */
+    }
+    throw e;
+  }
 }
 
 export function workspaceFs(ws: Workspace, assets: FileSystemDirectoryHandle | null): ExportFs {

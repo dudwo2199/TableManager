@@ -16,6 +16,8 @@ interface Dir {
   children: Map<string, Node>;
 }
 
+const writeState = { fail: false, aborted: 0 };
+
 function dir(entries: Record<string, Node> = {}): Dir {
   return { kind: 'dir', children: new Map(Object.entries(entries)) };
 }
@@ -70,7 +72,11 @@ function handle(d: Dir, extra: Record<string, unknown> = {}): FileSystemDirector
           let buf = '';
           return {
             async write(t: string) {
+              if (writeState.fail) throw new Error('디스크 가득');
               buf += t;
+            },
+            async abort() {
+              writeState.aborted++;
             },
             async close() {
               d.children.set(name, buf);
@@ -198,6 +204,22 @@ describe('workspaceFs', () => {
     expect(fs.copy!.dirName).toBe('TableDataJ');
     await fs.copy!.write('Item.json', '[2]');
     expect(target.children.get('Item.json')).toBe('[2]');
+  });
+  it('쓰기가 실패하면 abort를 부르고 오류를 다시 던진다', async () => {
+    const target = dir();
+    const { root, fs } = await setup(dir({ A: dir({ TableDataJ: target }) }), 'A/TableDataJ');
+    writeState.fail = true;
+    writeState.aborted = 0;
+    try {
+      await expect(fs.writeExport('Item.json', '[1]')).rejects.toThrow('디스크 가득');
+      expect(writeState.aborted).toBe(1);
+      await expect(fs.copy!.write('Item.json', '[1]')).rejects.toThrow('디스크 가득');
+      expect(writeState.aborted).toBe(2);
+      expect((root.children.get('Export') as Dir).children.has('Item.json')).toBe(false);
+      expect(target.children.has('Item.json')).toBe(false);
+    } finally {
+      writeState.fail = false;
+    }
   });
   it('중간 폴더가 없으면 만들지 않고 던진다', async () => {
     const assets = dir();
