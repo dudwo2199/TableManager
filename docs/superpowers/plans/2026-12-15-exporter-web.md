@@ -4,11 +4,11 @@
 
 **Goal:** 기존 Python Exporter(`ParadoxLight/GameData/exporter`)를 그대로 대체하는 웹 앱을 GitHub Pages에 배포한다. 기존 폴더 구조의 xlsx를 읽어 바이트 단위로 같은 JSON을 내보낸다.
 
-**Architecture:** 변환 로직은 파일 형식과 무관한 `SheetData`(셀 격자) 위에서 동작하는 순수 함수로 만들고(3단계 `.kgtm`이 재사용), xlsx 읽기(SheetJS)와 폴더 접근(File System Access)은 그 바깥 층으로 둔다. 화면은 기존 tkinter UI 흐름(목록 두 개 → 내보내기 → 진행 → 결과)을 React로 옮긴다. 배포·오프라인 설치는 KGBone 방식을 따른다.
+**Architecture:** 변환 로직은 파일 형식과 무관한 `SheetData`(셀 격자) 위에서 동작하는 순수 함수로 만들고(3단계 `.kgtm`이 재사용), xlsx 읽기(SheetJS)와 폴더 접근(File System Access)은 그 바깥 층으로 둔다. 화면은 UI 시안의 "내보내기 창"(체크박스 목록 → 내보내기 → 진행 → 결과)을 따른다. 배포·오프라인 설치는 KGBone 방식을 따른다.
 
 **Tech Stack:** TypeScript 5.9, React 19, Vite 7, Vitest 4 + jsdom + @testing-library/react, Playwright(설치된 Microsoft Edge), SheetJS CE 0.20.3(`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`, Apache-2.0), idb-keyval(Apache-2.0), Python 3 + openpyxl(픽스처 생성 전용).
 
-**Spec:** `docs/superpowers/specs/2026-12-15-tablemanager-design.md` (이 계획은 10장 1~2단계를 구현한다. 3단계 이후는 별도 계획.)
+**Spec:** `docs/superpowers/specs/2026-12-15-tablemanager-design.md` (개정 2. 이 계획은 10장 1~2단계를 구현한다. 3단계 이후는 별도 계획. 개정 2에 맞춰 Task 8·9·11을 고쳤다.)
 
 ## Global Constraints
 
@@ -27,7 +27,7 @@
 2. **목록에 있는데 `Data/`에 xlsx가 없는 테이블 / 깨진 xlsx** — 그 테이블만 실패하고 나머지는 계속 내보내져야 한다. → Task 7 테스트.
 3. **엑셀 수식 오류(`#REF!`, `#N/A`)가 출력 열에 있음** — 기존 Exporter는 문자열로 내보냈지만 이제 위치와 함께 실패. 출력하지 않는 열의 오류는 무시. → Task 5 테스트.
 4. **극단적 숫자(1e-05, 1.5e-07, 2^53 이상 큰 수, 최대 double)** — 원본 Exporter(int 변환 후 Python `repr`)와 같은 표기여야 한다. → Task 3 테스트.
-5. **Unity 복사 폴더가 지워졌거나 권한이 없음** — 내보내기는 성공, 결과에 경고만. → Task 7 테스트.
+5. **Unity 복사 폴더가 지워졌거나 권한이 없음** — 내보내기는 성공, 결과에 경고만. → Task 7·8 테스트(중간 폴더를 만들지 않고 실패 → 경고).
 
 ---
 
@@ -50,7 +50,7 @@ src/export/runner.ts                 여러 테이블 내보내기 (파일 시�
 src/xlsx/readXlsx.ts                 xlsx → SheetData[], 목록 시트 읽기
 src/platform/workspace.ts            File System Access 작업 폴더 (ExportFs 구현)
 src/platform/handleStore.ts          IndexedDB에 폴더 핸들 저장
-src/ui/App.tsx, src/ui/ExportDialog.tsx, src/ui/app.css
+src/ui/App.tsx, src/ui/ExportPanel.tsx, src/ui/app.css
 e2e/export.spec.ts
 .github/workflows/deploy-pages.yml
 README.md
@@ -264,7 +264,7 @@ README.md
 
 ---
 
-### Task 8: 작업 폴더 (File System Access)
+### Task 8: 작업 폴더와 Unity 에셋 폴더 (File System Access)
 
 **Files:**
 - Create: `src/platform/handleStore.ts`, `src/platform/workspace.ts`
@@ -275,64 +275,76 @@ README.md
 - Produces:
   ```ts
   // handleStore.ts (idb-keyval)
-  export type HandleKey = 'workspace' | 'copyDir';
+  export type HandleKey = 'workspace' | 'assets';          // 작업 폴더(GameData), Unity Assets 폴더
   export function saveHandle(key: HandleKey, h: FileSystemDirectoryHandle | null): Promise<void>
   export function loadHandle(key: HandleKey): Promise<FileSystemDirectoryHandle | null>
   // workspace.ts
   export function fsAccessSupported(): boolean
   export function findListFile(names: string[]): string   // 'exporter.xlsx'로 끝남(대소문자 무시), '~$' 시작 제외
+  export function toAssetsRelative(copyDir: string): string | null
   export type Permission = 'granted' | 'prompt' | 'denied';
   export function permissionOf(h: FileSystemDirectoryHandle): Promise<Permission>      // queryPermission readwrite
   export function requestPermission(h: FileSystemDirectoryHandle): Promise<boolean>   // 사용자 클릭 안에서만 호출
-  export interface Workspace { root: FileSystemDirectoryHandle; listFile: string; tables: string[] }
-  export function openWorkspace(root: FileSystemDirectoryHandle): Promise<Workspace>   // 목록 읽기
-  export function workspaceFs(ws: Workspace, copyDir: FileSystemDirectoryHandle | null): ExportFs
+  export interface Workspace { root: FileSystemDirectoryHandle; listFile: string; tables: string[]; copyDir: string | null }
+  export function openWorkspace(root: FileSystemDirectoryHandle): Promise<Workspace>   // 목록 + exporter_settings.json 읽기
+  export function workspaceFs(ws: Workspace, assets: FileSystemDirectoryHandle | null): ExportFs
   ```
 - 오류 문구(원본): 목록 파일 없음 `'*EXPORTER.xlsx 목록 파일 없음'`, 여러 개 `'*EXPORTER.xlsx 목록 파일이 여러 개: a.xlsx, b.xlsx'`(이름 정렬).
+- 복사 위치 규칙(기획서 9.2): 작업 폴더의 `exporter_settings.json`의 `copyDir`(예: `../Assets/0_Common/1_LocalBundles/TableDataJ`)에서 앞의 `../Assets/`를 뗀 경로를 Unity Assets 폴더 핸들 기준으로 쓴다. 파일이 없거나, JSON이 깨졌거나, `copyDir`이 비었거나, `../Assets/`로 시작하지 않으면 `copyDir: null`(복사 안 함).
 
 - [ ] **Step 1: 실패하는 테스트**
   - `findListFile`: `['TF_EXPORTER.xlsx','a.xlsx']`→`'TF_EXPORTER.xlsx'`, `['exporter.XLSX']`→그대로, `['~$TF_EXPORTER.xlsx']`→없음 오류, 둘이면 여러 개 오류.
-  - 가짜 디렉터리 핸들(메모리 객체로 `values()`, `getDirectoryHandle`, `getFileHandle`, `createWritable` 흉내)로 `openWorkspace`가 `tables`를 읽고, `workspaceFs`의 `readData`가 `Data/` 안 파일을 주며 없으면 null, `writeExport`가 `Export/`를 만들고 쓴다, `copy`는 `copyDir`가 null이면 null.
-  - `permissionOf`가 `queryPermission`의 결과를 그대로 준다(`prompt`면 자동으로 읽지 않는다는 건 Task 9 화면 테스트에서).
-- [ ] **Step 2:** FAIL. **Step 3:** 구현. 쓰기는 `createWritable()` → `write(text)` → `close()`(닫을 때 한 번에 반영). **Step 4:** PASS.
-- [ ] **Step 5: 커밋** `[ADD] 작업 폴더 열기와 폴더 핸들 기억(File System Access)`
+  - `toAssetsRelative`: `'../Assets/0_Common/1_LocalBundles/TableDataJ'`→`'0_Common/1_LocalBundles/TableDataJ'`, `'..\\Assets\\A\\B'`→`'A/B'`, `'../Assets/A/'`→`'A'`, `''`→null, `'C:/Unity/Assets/A'`→null, `'../Other/A'`→null.
+  - 가짜 디렉터리 핸들(메모리 객체로 `values()`, `getDirectoryHandle`, `getFileHandle`, `createWritable` 흉내)로:
+    - `openWorkspace`가 `tables`와 `copyDir`을 읽는다(`exporter_settings.json` 없으면 `copyDir: null`).
+    - `workspaceFs`의 `readData`가 `Data/` 안 파일을 주고 없으면 null, `writeExport`가 `Export/`를 만들고 쓴다.
+    - `copy`: `assets`가 null이거나 `copyDir`이 null이면 null. 있으면 `dirName`은 경로 마지막 이름(`'TableDataJ'`), `write`는 Assets 아래 경로를 따라가 쓴다. **중간 폴더를 만들지 않는다**: 없으면 `write`가 던지고(→ Task 7이 경고로 바꿈).
+  - `permissionOf`가 `queryPermission` 결과를 그대로 준다.
+- [ ] **Step 2:** FAIL. **Step 3:** 구현. 쓰기는 `createWritable()` → `write(text)` → `close()`. **Step 4:** PASS.
+- [ ] **Step 5: 커밋** `[ADD] 작업 폴더·Unity 에셋 폴더 열기와 폴더 핸들 기억(File System Access)`
 
 ---
 
-### Task 9: 화면
+### Task 9: 화면 (UI 시안 "내보내기 창" 기준)
 
 **Files:**
-- Create: `src/ui/ExportDialog.tsx`, `src/ui/app.css`
+- Create: `src/ui/ExportPanel.tsx`, `src/ui/app.css`
 - Modify: `src/ui/App.tsx`
-- Test: `src/ui/App.test.tsx`, `src/ui/ExportDialog.test.tsx`
+- Test: `src/ui/App.test.tsx`, `src/ui/ExportPanel.test.tsx`
 
 **Interfaces:**
 - Consumes: Task 7, Task 8 전부
-- Produces: `App`이 props로 의존성을 받는다(테스트에서 가짜 주입): `App({ deps?: AppDeps })`, `AppDeps = { pickDirectory(): Promise<FileSystemDirectoryHandle>; loadHandle; saveHandle; permissionOf; requestPermission; openWorkspace; workspaceFs; exportAll }`. 기본값은 실제 구현.
+- Produces: `App({ deps?: AppDeps })`, `AppDeps = { fsAccessSupported; pickDirectory(): Promise<FileSystemDirectoryHandle>; loadHandle; saveHandle; permissionOf; requestPermission; openWorkspace; workspaceFs; exportAll }`. 기본값은 실제 구현.
 
-화면 (기존 tkinter UI와 같은 흐름):
+시각 기준: UI 시안 https://claude.ai/artifact/5LWWxXukdBDBuzdjaKfbx6 의 "내보내기 창" 아트보드. 어두운 화면 — 바탕 `#181B22`, 패널 `#20242D`, 보조 패널 `#1C2028`, 선 `#2C313D`, 글자 `#E6E8EE`, 흐린 글자 `#9AA1B2`, 강조(주 버튼·체크) `#F0B44C`(위 글자 `#1A1406`), 성공 `#8FD19E`, 실패 `#FF8A93`, 경로 글꼴 IBM Plex Mono, 본문 IBM Plex Sans KR(Google Fonts `<link>`를 `index.html`에). 2단계에는 편집기가 없으므로 이 패널이 앱의 본 화면이다.
+
 ```
-TableManager                                   [폴더 열기]
-작업 폴더: GameData            (목록: TF_EXPORTER.xlsx / 목록)
-복사 위치: TableDataJ                     [찾기…] [지우기]
-┌ 전체 목록 ──────────┐   ┌ Export 대상 ─────────┐
-│ PL_CHARACTER        │   │                      │   더블클릭으로 이동
-│ PL_STAGE            │   │                      │
-└─────────────────────┘   └──────────────────────┘
-                                           [Export]
+TableManager                                          [작업 폴더 바꾸기]
+┌──────────────────────────────┬──────────────────────────────────────┐
+│ 내보낼 테이블                 │ 결과                  성공 1 / 실패 1 │
+│ ☑ 전체 선택                   │ ▬▬▬▬▬▬▬▬▬▬▬▬▬ (진행 막대)             │
+│ ☑ PL_CHARACTER               │ ┌ PL_CHARACTER.json          완료 ┐ │
+│ ☑ PL_STAGE                   │ │ 시트 1개, 3행. Unity 폴더에도 복사했어요. │
+│ 저장 위치  GameData/Export     │ └─────────────────────────────────┘ │
+│ Unity로 복사                  │ ┌ PL_STAGE.json              실패 ┐ │
+│  0_Common/.../TableDataJ      │ │ PL_STAGE — B7: 수식 오류 (#REF!) │ │
+│  [Unity 에셋 폴더 고르기]      │ └─────────────────────────────────┘ │
+├──────────────────────────────┴──────────────────────────────────────┤
+│                                                      [내보내기]     │
+└─────────────────────────────────────────────────────────────────────┘
 ```
-진행 창: 제목 `Export 진행 중`, `0 / N`, `<이름>.xlsx → <이름>.json  변환 중…`. 끝나면 제목 `Export 완료`, `N개 중  성공 a  ·  실패 b`, 테이블별 결과 줄(성공: `시트 s · 행 r` + 경고, 실패: 메시지), [확인].
 
 - [ ] **Step 1: 실패하는 테스트** (가짜 deps)
-  - File System Access 미지원이면 `'Edge 또는 Chrome에서 열어 주세요'` 안내만 보인다.
-  - 저장된 작업 폴더 권한이 `granted`면 시작 시 바로 목록이 뜬다. `prompt`면 목록을 읽지 않고 `[권한 다시 허락]` 버튼이 보이며, 누르면 `requestPermission` 후 목록이 뜬다.
-  - 왼쪽 항목 더블클릭 → 오른쪽으로 이동(목록 순서 유지), 오른쪽 더블클릭 → 되돌아감.
-  - 대상이 비어 있는데 [Export] → `'Export할 항목이 없습니다.'`
-  - [Export] → `exportAll`이 오른쪽 목록 순서로 호출되고, 완료 후 `'2개 중  성공 1  ·  실패 1'`과 실패 메시지가 보인다.
-  - [찾기…]로 고른 복사 위치가 `saveHandle('copyDir', h)`로 저장되고 표시된다, [지우기]는 `saveHandle('copyDir', null)`.
+  - `fsAccessSupported()`가 false면 `'Edge 또는 Chrome에서 열어 주세요'` 안내만 보인다.
+  - 저장된 작업 폴더가 없으면 `[작업 폴더 고르기]` 버튼만 보이고, 누르면 `pickDirectory` → `saveHandle('workspace', h)` → 목록이 뜬다.
+  - 저장된 작업 폴더 권한이 `granted`면 시작 시 바로 목록이 뜬다. `prompt`면 목록을 읽지 않고 `[권한 다시 허락]` 버튼이 보이며, 누르면 `requestPermission` 후 목록이 뜬다. (Unity 에셋 폴더도 같은 규칙, 버튼 문구 `[Unity 에셋 폴더 권한 다시 허락]`.)
+  - 목록의 테이블은 체크박스로 보이고 처음엔 모두 선택. `전체 선택` 체크박스가 전체를 켜고 끈다. 하나라도 꺼지면 전체 선택도 꺼진다.
+  - 아무것도 선택 안 하고 [내보내기] → `'내보낼 테이블을 고르세요.'`
+  - [내보내기] → `exportAll`이 **목록 순서대로** 선택된 이름으로 호출되고, 완료 후 `'성공 1'`, `'실패 1'`, 실패 메시지, 성공 줄의 `'시트 1개, 3행.'`이 보인다. 복사됐으면 `'Unity 폴더에도 복사했어요.'`, 경고가 있으면 경고 문구가 그 줄에 보인다.
+  - Unity로 복사: `copyDir`이 null이면 `'exporter_settings.json에 복사 위치가 없어요. 복사는 건너뛰어요.'`. `copyDir`은 있는데 Unity 에셋 폴더가 없으면 경로와 `[Unity 에셋 폴더 고르기]` 버튼, 고르면 `saveHandle('assets', h)` 후 버튼이 사라진다.
   - 목록 파일 오류(`ExportError`)는 화면에 그 메시지로 보인다.
-- [ ] **Step 2:** FAIL. **Step 3:** 구현(스타일은 KGBone처럼 단정하게, 자유). **Step 4:** PASS.
-- [ ] **Step 5: 커밋** `[ADD] Exporter 화면(목록 선택, 복사 위치, 진행·결과 창)`
+- [ ] **Step 2:** FAIL. **Step 3:** 구현. **Step 4:** PASS.
+- [ ] **Step 5: 커밋** `[ADD] 내보내기 화면(테이블 선택, Unity 복사, 진행·결과)`
 
 ---
 
@@ -364,9 +376,9 @@ TableManager                                   [폴더 열기]
 - Consumes: 완성된 앱
 
 - [ ] **Step 1:** `playwright.config.ts`는 KGBone과 같게(`channel: 'msedge'`, `baseURL: 'http://localhost:1420'`, `webServer: npm run dev`).
-- [ ] **Step 2: 테스트** `e2e/export.spec.ts`: `page.addInitScript`로 `window.showDirectoryPicker`를 OPFS(`navigator.storage.getDirectory()`) 아래 `GameData` 폴더를 돌려주게 바꾸고, 테스트 시작 시 그 폴더에 `TF_EXPORTER.xlsx`와 `Data/PL_CHARACTER.xlsx`, `Data/PL_STAGE.xlsx`를 써 둔다. [폴더 열기] → 두 항목 더블클릭 → [Export] → `'2개 중  성공 2  ·  실패 0'` → OPFS의 `Export/PL_CHARACTER.json` 내용이 골든과 같다.
+- [ ] **Step 2: 테스트** `e2e/export.spec.ts`: `page.addInitScript`로 `window.showDirectoryPicker`를 OPFS(`navigator.storage.getDirectory()`) 아래 폴더를 차례로 돌려주게 바꾼다(첫 호출 `GameData`, 두 번째 `Assets`). 테스트 시작 시 `GameData`에 `TF_EXPORTER.xlsx`, `exporter_settings.json`(`{"copyDir": "../Assets/TableDataJ"}`), `Data/PL_CHARACTER.xlsx`, `Data/PL_STAGE.xlsx`를, `Assets`에 빈 `TableDataJ/` 폴더를 만들어 둔다. [작업 폴더 고르기] → [Unity 에셋 폴더 고르기] → [내보내기] → `'성공 2'` → OPFS의 `GameData/Export/PL_CHARACTER.json`과 `Assets/TableDataJ/PL_CHARACTER.json`이 골든과 같다.
 - [ ] **Step 3:** `npm run test:e2e` PASS.
-- [ ] **Step 4:** `README.md`: 한 줄 소개, 웹 주소(`https://dudwo2199.github.io/TableManager/`), Edge로 열고 "앱 설치", 처음 쓰기(폴더 열기 → 복사 위치 찾기 → 대상 고르기 → Export), 기존 Exporter와 다른 점(수식 오류 셀은 실패, 복사 위치는 PC마다 한 번 고름), 처음 배포할 때 저장소 Settings → Pages → Source를 "GitHub Actions"로.
+- [ ] **Step 4:** `README.md`: 한 줄 소개, 웹 주소(`https://dudwo2199.github.io/TableManager/`), Edge로 열고 "앱 설치", 처음 쓰기(작업 폴더 `GameData` 고르기 → Unity `Assets` 폴더 고르기 → 테이블 고르기 → 내보내기), 기존 Exporter와 다른 점(수식 오류 셀은 실패, 폴더 두 개는 PC마다 한 번 고름, 복사 위치는 기존 `exporter_settings.json`을 그대로 씀), 처음 배포할 때 저장소 Settings → Pages → Source를 "GitHub Actions"로.
 - [ ] **Step 5: 커밋** `[ADD] E2E 테스트와 README`
 
 ---
