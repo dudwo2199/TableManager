@@ -9,7 +9,7 @@ const DATA_START_ROW = 5;
 const SKIP_SHEET = 'def';
 
 export class ExportError extends Error {}
-export type Row = Record<string, JsonValue>;
+export type Row = Map<string, JsonValue>;
 
 export function colLetter(col: number): string {
   let s = '';
@@ -58,26 +58,24 @@ export function convertSheet(sheet: SheetData): Row[] {
   const columns = outputColumns(sheet);
   const rows: Row[] = [];
   for (let r = DATA_START_ROW; r <= sheet.rowCount; r++) {
-    const row: Row = {};
-    let any = false;
+    const row: Row = new Map();
     for (const { col, name } of columns) {
       const v = sheet.cell(r, col);
       if (v === null || (typeof v === 'string' && v.trim() === '')) continue;
       if (typeof v === 'object') {
         if (v.kind === 'error') throw new ExportError(`${colLetter(col)}${r}: 수식 오류 (${v.code})`);
-        row[name] = formatTemporal(v.serial, v.kind);
+        row.set(name, formatTemporal(v.serial, v.kind));
       } else {
-        row[name] = v;
+        row.set(name, v);
       }
-      any = true;
     }
-    if (any) rows.push(row);
+    if (row.size > 0) rows.push(row);
   }
   return rows;
 }
 
 export function convertTable(sheets: SheetData[]): { json: string; sheets: number; rows: number } {
-  const result: Record<string, JsonValue> = {};
+  const result = new Map<string, JsonValue>();
   let sheetCount = 0;
   let total = 0;
   for (const sheet of sheets) {
@@ -89,7 +87,7 @@ export function convertTable(sheets: SheetData[]): { json: string; sheets: numbe
       if (e instanceof ExportError) throw new ExportError(`${sheet.name} — ${e.message}`);
       throw e;
     }
-    result[sheet.name] = rows;
+    result.set(sheet.name, rows);
     sheetCount++;
     total += rows.length;
   }

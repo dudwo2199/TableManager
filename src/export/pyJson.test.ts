@@ -17,3 +17,8 @@ test('toPyJson', () => {
   expect(toPyJson({ a: [1, 'a"b\\c\n\t\u0001한글', true, null] }))
     .toBe('{"a":[1,"a\\"b\\\\c\\n\\t\\u0001한글",true,null]}');
 });
+
+test('toPyJson serializes Map in insertion order', () => {
+  const m = new Map<string, number>([['b', 1], ['1', 2], ['a', 3]]);
+  expect(toPyJson(m)).toBe('{"b":1,"1":2,"a":3}');
+});

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { colLetter, convertSheet, convertTable, ExportError } from './convert';
-import { gridSheet, type RawCell } from './sheet';
+import { colLetter, convertSheet as convertSheetRaw, convertTable, ExportError } from './convert';
+import { gridSheet, type RawCell, type SheetData } from './sheet';
 
+const convertSheet = (s: SheetData) => convertSheetRaw(s).map((r) => Object.fromEntries(r));
 function sheet(flags: RawCell[], fields: RawCell[], data: RawCell[][], name = 'S') {
   return gridSheet(name, [flags, [], [], fields, ...data]);
 }
@@ -113,5 +114,20 @@ describe('convertTable', () => {
   it('남은 시트 없음', () => {
     expect(() => convertTable([sheet([1], ['a'], [], 'def')])).toThrow('변환할 시트 없음 (def만 있음)');
     expect(() => convertTable([])).toThrow('변환할 시트 없음 (def만 있음)');
+  });
+});
+
+describe('삽입 순서 보존', () => {
+  it('필드명 순서가 정수형 키에도 유지된다', () => {
+    const t = convertTable([sheet([1, 1, 1], ['b', '1', 'a'], [[1, 2, 3]], 'S')]);
+    expect(t.json).toBe('{"S":[{"b":1,"1":2,"a":3}]}');
+  });
+  it('시트 이름 순서 유지', () => {
+    const t = convertTable([sheet([1], ['a'], [[1]], '2'), sheet([1], ['a'], [[2]], '1')]);
+    expect(t.json).toBe('{"2":[{"a":1}],"1":[{"a":2}]}');
+  });
+  it('__proto__ 필드 출력', () => {
+    const t = convertTable([sheet([1, 1], ['__proto__', 'a'], [[1, 2]], 'S')]);
+    expect(t.json).toBe('{"S":[{"__proto__":1,"a":2}]}');
   });
 });

@@ -1,4 +1,4 @@
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [k: string]: JsonValue };
+export type JsonValue = null | boolean | number | string | JsonValue[] | Map<string, JsonValue> | { [k: string]: JsonValue };
 
 /** Python repr/int 규칙에 맞춘 숫자 문자열. 정수는 int처럼 전체 자릿수로 쓴다. */
 export function formatPyNumber(n: number): string {
@@ -29,5 +29,8 @@ export function toPyJson(v: JsonValue): string {
   if (typeof v === 'number') return formatPyNumber(v);
   if (typeof v === 'string') return JSON.stringify(v);
   if (Array.isArray(v)) return `[${v.map(toPyJson).join(',')}]`;
+  if (v instanceof Map) {
+    return `{${[...v].map(([k, x]) => `${JSON.stringify(k)}:${toPyJson(x)}`).join(',')}}`;
+  }
   return `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}:${toPyJson(x)}`).join(',')}}`;
 }
