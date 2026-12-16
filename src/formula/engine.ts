@@ -78,10 +78,10 @@ export function computeDoc(doc: KgtmDoc): SheetData[] {
 
 let functionNames: Set<string> | null = null;
 
-/** 수식 안의 함수 이름 중 엔진에 없는 것(대문자, 중복 제거). 따옴표 문자열 안은 보지 않는다. */
+/** 수식 안의 함수 이름 중 엔진에 없는 것(대문자, 중복 제거). 따옴표 문자열("...")·시트 이름('...') 안은 보지 않는다. */
 export function unsupportedFunctions(formula: string): string[] {
   functionNames ??= new Set(HyperFormula.getRegisteredFunctionNames('enGB'));
-  const code = formula.replace(/"(?:[^"]|"")*"/g, '""');
+  const code = formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, '""');
   const found = new Set<string>();
   for (const m of code.matchAll(/([A-Za-z_][A-Za-z0-9_.]*)\s*\(/g)) {
     const name = m[1].toUpperCase();

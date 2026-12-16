@@ -132,4 +132,9 @@ describe('unsupportedFunctions', () => {
     expect(unsupportedFunctions('=nosuchfn(1)+NOSUCHFN(2)+"FOO("')).toEqual(['NOSUCHFN']);
     expect(unsupportedFunctions('=SUM(A1:A3)')).toEqual([]);
   });
+
+  it("따옴표 시트 이름('...')은 함수로 보지 않는다", () => {
+    expect(unsupportedFunctions("='Sheet (2)'!A1")).toEqual([]);
+    expect(unsupportedFunctions("='It''s (x)'!A1+NOSUCHFN(1)")).toEqual(['NOSUCHFN']);
+  });
 });
