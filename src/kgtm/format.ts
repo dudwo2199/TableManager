@@ -142,7 +142,11 @@ export function displayText(cell: KgtmCell): string {
 export function cellFromInput(text: string): KgtmCell {
   if (text === '') return null;
   if (text.startsWith('=')) return text;
-  if (text.startsWith("'")) return `'${text}`;
+  // 엑셀식: 앞의 ' 하나는 "나머지는 글자"라는 표시. 저장 표기는 '/= 시작 글자만 ' 하나를 더 붙인다.
+  if (text.startsWith("'")) {
+    const rest = text.slice(1);
+    return rest.startsWith("'") || rest.startsWith('=') ? `'${rest}` : rest;
+  }
   const upper = text.toUpperCase();
   if (upper === 'TRUE') return true;
   if (upper === 'FALSE') return false;
@@ -163,4 +167,16 @@ export function editedCell(prev: KgtmCell, text: string): KgtmCell {
     return { v: next, fmt: prev.fmt };
   }
   return next;
+}
+
+const sameCell = (a: KgtmCell, b: KgtmCell): boolean =>
+  a !== null && b !== null && typeof a === 'object' && typeof b === 'object' ? a.v === b.v && a.fmt === b.fmt : a === b;
+
+/**
+ * 편집을 시작할 때 보이는 글자. 그대로 확정하면(`editedCell`) 같은 셀이 되도록,
+ * 숫자·참거짓·수식으로 읽힐 글자 셀(`001`, `TRUE`, 글자 `=abc`)에는 앞에 `'`를 붙인다.
+ */
+export function editText(cell: KgtmCell): string {
+  const text = displayText(cell);
+  return sameCell(editedCell(cell, text), cell) ? text : `'${text}`;
 }

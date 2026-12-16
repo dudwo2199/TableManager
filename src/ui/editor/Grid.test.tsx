@@ -296,3 +296,90 @@ describe('FormulaBar', () => {
     expect(model.input(sheet, 5, 2)).toBe('=A5*4');
   });
 });
+
+describe('Grid 글자 셀 편집(엑셀식 \' 입력)', () => {
+  it.each([
+    ['001', "'0010", '0010'],
+    ["'=abc", "'=abcd", "'=abcd"],
+    ['TRUE', "'TRUEX", 'TRUEX'],
+  ])('%s 셀을 F2로 고쳐도 글자로 남는다', async (stored, shown, expected) => {
+    const { user, model, sheet } = setup(tableRows([[stored]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('{F2}');
+    expect((screen.getByLabelText('A5 셀 편집') as HTMLInputElement).value).toBe(shown.slice(0, -1));
+    await user.keyboard(`${shown.slice(-1)}{Enter}`);
+    expect(model.input(sheet, 5, 1)).toBe(expected);
+    expect(typeof model.input(sheet, 5, 1)).toBe('string');
+  });
+
+  it.each(['001', "'=abc", 'TRUE', 'abc'])('%s 셀을 고치지 않고 확정하면 아무것도 쓰지 않는다', async (stored) => {
+    const { user, model } = setup(tableRows([[stored]]), { start: { row: 5, col: 1, row2: 5, col2: 1 } });
+    await user.click(cell('A5')!);
+    await user.keyboard('{F2}{Enter}');
+    await user.click(cell('A5')!);
+    await user.click(fx());
+    await user.keyboard('{Enter}');
+    expect(model.canUndo).toBe(false);
+  });
+
+  it('수식줄도 글자 셀을 \' 붙여 보인다', () => {
+    setup(tableRows([['001']]), { start: { row: 5, col: 1, row2: 5, col2: 1 } });
+    expect(fx().value).toBe("'001");
+  });
+});
+
+describe('Grid 한글 조합·시트 전환', () => {
+  const editor = () => document.querySelector<HTMLInputElement>('input.grid-editor')!;
+
+  it('조합 중 Enter(isComposing)는 확정하지도 움직이지도 않는다', async () => {
+    const { user, model, sheet } = setup(tableRows([[1]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('가');
+    fireEvent.keyDown(editor(), { key: 'Enter', isComposing: true });
+    expect(model.input(sheet, 5, 1)).toBe(1);
+    expect(address()).toBe('A5');
+    expect(editor().value).toBe('가');
+  });
+
+  it('조합 중 다른 셀을 누르면 조합을 끝내고 원래 셀에 확정한다', async () => {
+    const { user, model, sheet } = setup(tableRows([[1]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('가');
+    fireEvent.compositionStart(editor());
+    const blur = vi.spyOn(editor(), 'blur');
+    await user.click(cell('B6')!);
+    expect(blur).toHaveBeenCalled();
+    expect(model.input(sheet, 5, 1)).toBe('가');
+    expect(model.input(sheet, 6, 2)).toBeNull();
+    expect(address()).toBe('B6');
+    expect(document.activeElement).toBe(editor());
+    expect(editor().value).toBe('');
+  });
+
+  it('시트를 바꾸면 입력 중인 값을 원래 시트에 확정한다', async () => {
+    const doc = docOf(tableRows([[1]]));
+    doc.sheets.push({ name: 'T', columns: [], frozen: { rows: 4, cols: 0 }, rows: [] });
+    const model = TableModel.open(doc);
+    const [s1, s2] = model.sheets.map((s) => s.id);
+    function Wrap() {
+      const [sheet, setSheet] = useState(s1);
+      const [sel, setSel] = useState<Selection>({ row: 5, col: 1, row2: 5, col2: 1 });
+      return (
+        <>
+          <button onMouseDown={(e) => e.preventDefault()} onClick={() => setSheet(s2)}>
+            다음 시트
+          </button>
+          <Grid model={model} sheet={sheet} selection={sel} onSelect={setSel} viewport={VIEWPORT} />
+        </>
+      );
+    }
+    render(<Wrap />);
+    const user = userEvent.setup();
+    await user.click(cell('A5')!);
+    await user.keyboard('77');
+    await user.click(screen.getByText('다음 시트'));
+    expect(model.input(s1, 5, 1)).toBe(77);
+    expect(model.input(s2, 5, 1)).toBeNull();
+    expect(editor().value).toBe('');
+  });
+});

@@ -3,12 +3,13 @@ import {
   KgtmFormatError,
   cellFromInput,
   displayText,
+  editText,
   editedCell,
   isFormula,
   parseKgtm,
   serializeKgtm,
 } from './format';
-import type { KgtmDoc } from './types';
+import type { KgtmCell, KgtmDoc } from './types';
 
 const EXAMPLE: KgtmDoc = {
   format: 'tablemanager-table',
@@ -159,7 +160,13 @@ describe('셀 표기', () => {
 
   it('cellFromInput', () => {
     expect(cellFromInput('=A1+1')).toBe('=A1+1');
-    expect(cellFromInput("'=A1")).toBe("''=A1");
+    // 엑셀식: 앞의 ' 하나는 "나머지는 글자"라는 표시(저장 표기는 파일 규칙대로 '/= 시작일 때만 ' 하나 더).
+    expect(cellFromInput("'=A1")).toBe("'=A1");
+    expect(cellFromInput("'001")).toBe('001');
+    expect(cellFromInput("''x")).toBe("''x");
+    expect(cellFromInput("'abc")).toBe('abc');
+    expect(cellFromInput("'TRUE")).toBe('TRUE');
+    expect(cellFromInput("'")).toBe('');
     expect(cellFromInput('12.5')).toBe(12.5);
     expect(cellFromInput('true')).toBe(true);
     expect(cellFromInput('FALSE')).toBe(false);
@@ -178,5 +185,24 @@ describe('셀 표기', () => {
     expect(editedCell(date, 'TRUE')).toBe(true);
     expect(editedCell(5, '6')).toBe(6);
     expect(editedCell(null, '=1')).toBe('=1');
+  });
+
+  it('editText: 편집 글자를 그대로 확정하면 같은 셀이 된다', () => {
+    const cells: KgtmCell[] = [
+      0, 1, -2.5, 1e21, 0.1 + 0.2, true, false,
+      'abc', '', ' ', ' 12', '001', '123', '1e3', 'TRUE', 'false', "'=abc", "''x", "''", '=A1+1', '=TRUE',
+      { v: 45000, fmt: 'datetime' }, { v: 0.5, fmt: 'duration' }, { v: '=A1+1', fmt: 'datetime' },
+    ];
+    for (const c of cells) {
+      expect(editedCell(c, editText(c)), JSON.stringify(c)).toEqual(c);
+      if (c === null || typeof c !== 'object') expect(cellFromInput(editText(c)), JSON.stringify(c)).toEqual(c);
+    }
+    expect(editText(null)).toBe('');
+    expect(editText('001')).toBe("'001");
+    expect(editText("'=abc")).toBe("'=abc");
+    expect(editText('TRUE')).toBe("'TRUE");
+    expect(editText('abc')).toBe('abc');
+    expect(editText(12)).toBe('12');
+    expect(editText({ v: 45000, fmt: 'datetime' })).toBe('45000');
   });
 });

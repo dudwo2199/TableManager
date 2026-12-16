@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { TableModel } from '../../editor/model';
 import { colLetter } from '../../export/convert';
-import { displayText } from '../../kgtm/format';
+import { editText } from '../../kgtm/format';
 import { commitText, isFormulaCell, useModelRevision, valueText, type Selection } from './Grid';
 import './grid.css';
 
@@ -46,7 +46,7 @@ export default function FormulaBar({ model, sheet, selection }: FormulaBarProps)
         aria-label="수식"
         autoComplete="off"
         spellCheck={false}
-        value={mine ? mine.text : displayText(cell)}
+        value={mine ? mine.text : editText(cell)}
         onChange={(e) => setDraft({ sheet, row, col, text: e.target.value })}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;

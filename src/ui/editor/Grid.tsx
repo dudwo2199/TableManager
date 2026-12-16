@@ -4,7 +4,7 @@ import type { TableModel } from '../../editor/model';
 import type { RawCell } from '../../export/sheet';
 import { colLetter, isFlagged } from '../../export/convert';
 import { formatTemporal } from '../../export/temporal';
-import { displayText, editedCell } from '../../kgtm/format';
+import { editText, editedCell } from '../../kgtm/format';
 import type { KgtmCell } from '../../kgtm/types';
 import './grid.css';
 
@@ -49,10 +49,10 @@ export function isFormulaCell(cell: KgtmCell): boolean {
   return cell !== null && typeof cell === 'object' && typeof cell.v === 'string';
 }
 
-/** 편집한 글자를 셀에 쓴다. 원래 글자와 같으면 아무것도 하지 않는다(false). */
+/** 편집한 글자를 셀에 쓴다. 편집 시작 글자(`editText`)와 같으면 아무것도 하지 않는다(false). */
 export function commitText(model: TableModel, sheet: number, row: number, col: number, text: string): boolean {
   const prev = model.input(sheet, row, col);
-  if (text === displayText(prev)) return false;
+  if (text === editText(prev)) return false;
   model.setCell(sheet, row, col, editedCell(prev, text));
   return true;
 }
@@ -72,7 +72,10 @@ export interface GridProps {
   sheet: number;
   selection: Selection;
   onSelect: (sel: Selection) => void;
-  /** 그리드에서 셀 내용을 바꾼 뒤(편집 확정, Delete) 바뀐 범위로 불린다. */
+  /**
+   * 그리드 안의 편집 확정과 Delete로 셀 내용을 바꾼 뒤에만, 바뀐 범위로 불린다.
+   * 되돌리기·다시 실행·수식줄 편집 등 모든 변경을 알아야 하면 `model.subscribe`를 쓴다.
+   */
   onEdit?: (range: Selection) => void;
   /** 보이는 영역 크기(px). 없으면 스크롤 영역을 잰다(테스트·고정 크기용). */
   viewport?: { width: number; height: number };
@@ -186,7 +189,14 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
   const editorRef = useRef<HTMLInputElement>(null);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [measured, setMeasured] = useState({ width: 0, height: 0 });
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const [editing, setEditingState] = useState<Editing | null>(null);
+  // 같은 이벤트 안에서(조합 끝내기 → 확정) 최신 값을 읽으려고 ref에도 둔다.
+  const editingRef = useRef<Editing | null>(null);
+  const setEditing = (e: Editing | null) => {
+    editingRef.current = e;
+    setEditingState(e);
+  };
+  const composing = useRef(false);
   const dragging = useRef(false);
   const reveal = useRef<'active' | 'end' | null>(null);
 
@@ -212,8 +222,6 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     window.addEventListener('mouseup', up);
     return () => window.removeEventListener('mouseup', up);
   }, []);
-
-  useEffect(() => setEditing(null), [sheet]);
 
   // ---- 크기·위치 ----
   // rev: 모델 내용이 바뀌면 다시 센다.
@@ -323,16 +331,24 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
 
   const startEdit = (mode: Editing['mode'], draft?: string) => {
     const { row, col } = selection;
-    const original = displayText(model.input(sheet, row, col));
+    const original = editText(model.input(sheet, row, col));
     setEditing({ sheet, row, col, mode, original, draft: draft ?? original });
   };
 
+  // 편집을 시작한 셀(시트)에 쓴다.
   const commit = () => {
-    if (!editing) return;
-    const { sheet: s, row, col, draft } = editing;
+    const cur = editingRef.current;
+    if (!cur) return;
+    const { sheet: s, row, col, draft } = cur;
     setEditing(null);
     if (commitText(model, s, row, col, draft)) onEdit?.({ row, col, row2: row, col2: col });
   };
+
+  // 시트를 바꾸면 입력 중인 값은 원래 시트에 확정한다(다른 셀을 누를 때와 같이).
+  useEffect(() => {
+    if (editingRef.current && editingRef.current.sheet !== sheet) commit();
+    // commit은 ref만 읽으므로 sheet가 바뀔 때만 돌면 된다.
+  }, [sheet]);
 
   const clearRange = () => {
     let any = false;
@@ -420,6 +436,12 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     const at = cellAt(e);
     if (!at) return;
     e.preventDefault();
+    if (composing.current) {
+      // 한글 조합 중이면 먼저 조합을 끝낸다(blur → 조합 확정 → onBlur에서 원래 셀에 확정).
+      // 늦게 오는 compositionend·input이 새 셀로 들어가지 않게 한다.
+      composing.current = false;
+      editorRef.current?.blur();
+    }
     commit();
     if (e.shiftKey) select({ ...selection, row2: at.row, col2: at.col }, null);
     else select({ row: at.row, col: at.col, row2: at.row, col2: at.col }, null);
@@ -535,18 +557,25 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
           value={editing ? editing.draft : ''}
           onChange={(e) => {
             const draft = e.target.value;
-            if (editing) setEditing({ ...editing, draft });
+            const cur = editingRef.current;
+            if (cur) setEditing({ ...cur, draft });
             else
               setEditing({
                 sheet,
                 row: selection.row,
                 col: selection.col,
                 mode: 'enter',
-                original: displayText(model.input(sheet, selection.row, selection.col)),
+                original: editText(model.input(sheet, selection.row, selection.col)),
                 draft,
               });
           }}
           onKeyDown={onKeyDown}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={() => {
+            composing.current = false;
+          }}
           onBlur={commit}
         />
       </div>
