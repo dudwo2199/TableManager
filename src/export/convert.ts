@@ -22,12 +22,22 @@ export function colLetter(col: number): string {
 // Python float(str(v).strip()) 가 받아들이는 십진 표기.
 const FLOAT_RE = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
+/**
+ * 글자를 십진 숫자로 읽는다(앞뒤 공백은 지운다). `0x1F`·`Infinity`처럼 십진 표기가 아니거나
+ * 유한하지 않으면 null. 내보내기 1행 표시와 셀 입력이 같은 규칙을 쓴다.
+ */
+export function decimalNumber(text: string): number | null {
+  const t = text.trim();
+  if (!FLOAT_RE.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
 // 1행 출력 표시(값이 1). 그리드 머리 칸 표시에도 쓴다.
 export function isFlagged(v: RawCell): boolean {
   if (typeof v === 'number') return v === 1;
   if (typeof v === 'string') {
-    const t = v.trim();
-    return FLOAT_RE.test(t) && Number(t) === 1;
+    return decimalNumber(v) === 1;
   }
   return false;
 }

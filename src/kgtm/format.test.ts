@@ -10,6 +10,7 @@ import {
   serializeKgtm,
 } from './format';
 import type { KgtmCell, KgtmDoc } from './types';
+import { isFlagged } from '../export/convert';
 
 const EXAMPLE: KgtmDoc = {
   format: 'tablemanager-table',
@@ -132,6 +133,13 @@ describe('parseKgtm', () => {
     expect(() => parseKgtm(text)).toThrow('PL_ITEM 시트: rows 형식이 맞지 않아요');
   });
 
+  it('시트 이름이 대소문자만 달라도 겹치면 오류', () => {
+    const text =
+      '{"format":"tablemanager-table","version":1,"sheets":[{"name":"Data","rows":[]},{"name":"DATA","rows":[]}]}';
+    expect(() => parseKgtm(text)).toThrow(KgtmFormatError);
+    expect(() => parseKgtm(text)).toThrow('시트 이름이 겹쳐요: DATA');
+  });
+
   it('셀 값이 잘못되어도 시트 이름을 넣어 오류', () => {
     const text = '{"format":"tablemanager-table","version":1,"sheets":[{"name":"S","rows":[[{"a":1}]]}]}';
     expect(() => parseKgtm(text)).toThrow('S 시트: rows 형식이 맞지 않아요');
@@ -173,6 +181,21 @@ describe('셀 표기', () => {
     expect(cellFromInput('')).toBeNull();
     expect(cellFromInput('abc')).toBe('abc');
     expect(cellFromInput(' ')).toBe(' ');
+  });
+
+  it('cellFromInput: 숫자는 내보내기와 같은 십진 표기만', () => {
+    expect(cellFromInput('0x1F')).toBe('0x1F');
+    expect(cellFromInput('0b11')).toBe('0b11');
+    expect(cellFromInput('0o7')).toBe('0o7');
+    expect(cellFromInput('Infinity')).toBe('Infinity');
+    expect(cellFromInput('1e400')).toBe('1e400');
+    expect(cellFromInput('1e3')).toBe(1000);
+    expect(cellFromInput('.5')).toBe(0.5);
+    expect(cellFromInput('-3.')).toBe(-3);
+    // 내보내기(isFlagged)도 앞뒤 공백을 지우고 숫자로 본다.
+    expect(isFlagged(' 1 ')).toBe(true);
+    expect(cellFromInput(' 12 ')).toBe(12);
+    expect(editText('0x1F')).toBe('0x1F');
   });
 
   it('editedCell: 날짜·기간 셀에 숫자·수식을 넣으면 fmt를 유지한다', () => {

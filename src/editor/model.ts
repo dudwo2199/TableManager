@@ -4,6 +4,14 @@ import { createEngine, engineContent, engineFormula, toRawCell } from '../formul
 import { editedCell, serializeKgtm } from '../kgtm/format';
 import type { KgtmCell, KgtmColumn, KgtmDoc, KgtmSheet } from '../kgtm/types';
 
+/** 되돌리기로 남기는 편집 수. 넘으면 가장 오래된 것부터 버린다. */
+const UNDO_LIMIT = 200;
+/** 새 시트의 틀 고정(새 테이블·가져오기와 같다). */
+const DEFAULT_FROZEN = { rows: 4, cols: 0 };
+
+/** 0 이상의 정수인가(NaN·무한·소수·음수는 아니다). */
+const isCount = (n: number) => Number.isInteger(n) && n >= 0;
+
 /** 셀 범위 편집(되돌리기 단위). */
 interface CellEdit {
   kind: 'cells';
@@ -353,7 +361,7 @@ export class TableModel {
         this.hfIds.set(id, this.hf.getSheetId(sheetName)!);
       },
       () => {
-        this.data.set(id, { name: sheetName, columns: [], frozen: { rows: 0, cols: 0 }, rows: [] });
+        this.data.set(id, { name: sheetName, columns: [], frozen: { ...DEFAULT_FROZEN }, rows: [] });
         this.order = [...this.order, id];
       },
     );
@@ -416,7 +424,8 @@ export class TableModel {
   /** 열 하나의 설정을 바꾼다. 값이 undefined인 항목은 지운다. */
   setColumn(sheet: number, col: number, patch: Partial<KgtmColumn>): void {
     const s = this.data.get(sheet);
-    if (!s || col < 1) return;
+    if (!s || !isCount(col) || col < 1) return;
+    if (patch.width !== undefined && !isCount(patch.width)) return;
     const columns = s.columns.map((c) => ({ ...c }));
     while (columns.length < col) columns.push({});
     const next: KgtmColumn = { ...columns[col - 1], ...patch };
@@ -434,8 +443,8 @@ export class TableModel {
   /** 위 `rows`행, 왼쪽 `cols`열을 고정한다(0이면 고정 없음). */
   setFrozen(sheet: number, rows: number, cols: number): void {
     const s = this.data.get(sheet);
-    if (!s) return;
-    const frozen = { rows: Math.max(0, Math.trunc(rows)), cols: Math.max(0, Math.trunc(cols)) };
+    if (!s || !isCount(rows) || !isCount(cols)) return;
+    const frozen = { rows, cols };
     if (frozen.rows === s.frozen.rows && frozen.cols === s.frozen.cols) return;
     this.metaEdit(new Map([[sheet, { ...s, frozen }]]));
   }
@@ -565,6 +574,7 @@ export class TableModel {
 
   private push(e: Edit): void {
     this.undoStack.push(e);
+    if (this.undoStack.length > UNDO_LIMIT) this.undoStack.splice(0, this.undoStack.length - UNDO_LIMIT);
     this.redoStack = [];
     this.changed();
   }

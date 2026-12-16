@@ -8,6 +8,7 @@ import { ExportError } from '../export/convert';
 import { computeDoc } from '../formula/engine';
 import { isFormula, parseKgtm, serializeKgtm } from '../kgtm/format';
 import type { KgtmCell } from '../kgtm/types';
+import { TableModel } from '../editor/model';
 import { importXlsx } from './importXlsx';
 import { xlsxWithRows, xlsxWithSharedStrings } from './rawXlsx.testutil';
 
@@ -175,6 +176,34 @@ describe('importXlsx', () => {
     const ws: XLSX.WorkSheet = { '!ref': 'A1', A1: { t: 'n', v: 1 } };
     const buf = write(ws, { WBProps: { date1904: true } } as XLSX.WorkBook['Workbook']);
     expect(() => importXlsx(buf)).toThrow(new ExportError('1904 날짜 체계는 지원하지 않음'));
+  });
+
+  it('!ref가 데이터보다 넓어도 끝의 빈 줄은 남기지 않는다', () => {
+    const ws: XLSX.WorkSheet = { '!ref': 'A1:C50', A1: { t: 'n', v: 1 }, B2: { t: 's', v: 'x' } };
+    const { doc } = importXlsx(write(ws));
+    expect(doc.sheets[0].rows).toEqual([[1], [null, 'x']]);
+  });
+
+  it('가져온 뒤 셀 하나를 고치면 저장 글자는 한 줄만 바뀐다', () => {
+    const ws: XLSX.WorkSheet = { '!ref': 'A1:C50', A1: { t: 'n', v: 1 }, A2: { t: 'n', v: 2 } };
+    const before = serializeKgtm(importXlsx(write(ws)).doc);
+    const m = TableModel.open(parseKgtm(before));
+    m.setCell(m.sheets[0].id, 1, 1, 5);
+    const a = before.split('\n');
+    const b = serializeKgtm(m.toDoc()).split('\n');
+    expect(b.length).toBe(a.length);
+    expect(a.filter((line, i) => line !== b[i]).length).toBe(1);
+  });
+
+  it('PL_CHARACTER def 시트: 셀 하나를 고치면 저장 글자는 한 줄만 바뀐다', () => {
+    const before = serializeKgtm(importXlsx(load('PL_CHARACTER')).doc);
+    const m = TableModel.open(parseKgtm(before));
+    const def = m.sheets.find((s) => s.name === 'def')!.id;
+    m.setCell(def, 1, 1, 'changed');
+    const a = before.split('\n');
+    const b = serializeKgtm(m.toDoc()).split('\n');
+    expect(b.length).toBe(a.length);
+    expect(a.filter((line, i) => line !== b[i]).length).toBe(1);
   });
 
   it('xlsx가 아니면 ExportError', () => {

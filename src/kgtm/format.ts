@@ -1,3 +1,4 @@
+import { decimalNumber } from '../export/convert';
 import { parseTemporal } from '../export/temporal';
 import type { KgtmCell, KgtmColumn, KgtmDoc, KgtmSheet } from './types';
 
@@ -85,7 +86,15 @@ export function parseKgtm(text: string): KgtmDoc {
   }
   if (raw.version !== 1) throw new KgtmFormatError('지원하지 않는 테이블 파일 버전이에요');
   if (!Array.isArray(raw.sheets)) throw new KgtmFormatError('시트 목록 형식이 맞지 않아요');
-  return { format: 'tablemanager-table', version: 1, sheets: raw.sheets.map(readSheet) };
+  const sheets = raw.sheets.map(readSheet);
+  // 엑셀·계산 엔진은 시트 이름의 대소문자를 가리지 않는다.
+  const seen = new Set<string>();
+  for (const s of sheets) {
+    const key = s.name.toLowerCase();
+    if (seen.has(key)) throw new KgtmFormatError(`시트 이름이 겹쳐요: ${s.name}`);
+    seen.add(key);
+  }
+  return { format: 'tablemanager-table', version: 1, sheets };
 }
 
 /** 한 줄 JSON: 배열은 `[a, b]`, 객체는 `{ "k": v }`. */
@@ -151,11 +160,8 @@ export function cellFromInput(text: string): KgtmCell {
   const upper = text.toUpperCase();
   if (upper === 'TRUE') return true;
   if (upper === 'FALSE') return false;
-  if (text.trim() !== '') {
-    const n = Number(text);
-    if (Number.isFinite(n)) return n;
-  }
-  return text;
+  const n = decimalNumber(text);
+  return n === null ? text : n;
 }
 
 /**

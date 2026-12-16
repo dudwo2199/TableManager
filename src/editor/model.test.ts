@@ -426,4 +426,46 @@ describe('TableModel 행·열·시트', () => {
     expect(serializeKgtm(m.toDoc())).toBe(text);
     expect(m.dirty).toBe(false);
   });
+
+  it('새 시트는 틀 고정 기본값(위 4행)', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [] }));
+    const id = m.addSheet() as number;
+    expect(m.frozen(id)).toEqual({ rows: 4, cols: 0 });
+    expect(m.toDoc().sheets[1].frozen).toEqual({ rows: 4, cols: 0 });
+  });
+
+  it('setFrozen은 정수가 아니거나 음수·NaN이면 무시한다', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [] }));
+    const s = m.sheets[0].id;
+    for (const [r, c] of [[NaN, 0], [1.5, 0], [-1, 0], [0, -2], [0, Infinity], [2, 0.5]]) m.setFrozen(s, r, c);
+    expect(m.frozen(s)).toEqual({ rows: 0, cols: 0 });
+    expect(m.canUndo).toBe(false);
+    m.setFrozen(s, 2, 1);
+    expect(m.frozen(s)).toEqual({ rows: 2, cols: 1 });
+  });
+
+  it('setColumn은 열 번호·너비가 올바르지 않으면 무시한다', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [] }));
+    const s = m.sheets[0].id;
+    m.setColumn(s, 1.5, { width: 100 });
+    m.setColumn(s, NaN, { width: 100 });
+    m.setColumn(s, 1, { width: NaN });
+    m.setColumn(s, 1, { width: -5 });
+    m.setColumn(s, 1, { width: 10.5 });
+    m.setColumn(s, 1, { width: Infinity });
+    expect(m.columns(s)).toEqual([]);
+    expect(m.canUndo).toBe(false);
+    m.setColumn(s, 2, { width: 120 });
+    expect(m.columns(s)).toEqual([{}, { width: 120 }]);
+  });
+
+  it('되돌리기는 최근 200개까지만 남는다', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [[0]] }));
+    const s = m.sheets[0].id;
+    for (let i = 1; i <= 205; i++) m.setCell(s, 1, 1, i);
+    let n = 0;
+    while (m.undo()) n++;
+    expect(n).toBe(200);
+    expect(m.input(s, 1, 1)).toBe(5);
+  });
 });

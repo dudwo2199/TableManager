@@ -77,6 +77,8 @@ function convertSheet(name: string, ws: XLSX.WorkSheet): KgtmSheet {
       }
     }
     for (const row of rows) while (row.length && row[row.length - 1] === null) row.pop();
+    // !ref가 데이터보다 넓으면 끝에 빈 줄이 남는다. 편집하면 모델이 지우므로 처음부터 지운다(한 칸 편집이 한 줄만 바꾸게).
+    while (rows.length && rows[rows.length - 1].length === 0) rows.pop();
   }
   return { name, columns: columnsOf(ws), frozen: frozenOf(ws), rows };
 }
