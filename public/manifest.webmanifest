@@ -9,6 +9,7 @@
   "display": "standalone",
   "background_color": "#181b22",
   "theme_color": "#181b22",
+  "launch_handler": { "client_mode": "focus-existing" },
   "file_handlers": [
     {
       "action": "./",
