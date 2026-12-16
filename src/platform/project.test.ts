@@ -4,7 +4,7 @@ import { ExportError } from '../export/convert';
 import { KgtmFormatError, serializeKgtm } from '../kgtm/format';
 import type { KgtmDoc } from '../kgtm/types';
 import { parseSettings } from '../project/settings';
-import { dir, handle, writeState, type Dir } from './fakeFs.testutil';
+import { dir, handle, touch, writeState, type Dir } from './fakeFs.testutil';
 import {
   launchedTableName,
   openFolder,
@@ -12,6 +12,7 @@ import {
   readDataXlsx,
   readTable,
   tableExists,
+  tableStamp,
   writeSettings,
   writeTable,
   type OpenedFolder,
@@ -121,6 +122,20 @@ describe('openFolder', () => {
 });
 
 describe('readTable / writeTable', () => {
+  it('tableStamp: 없으면 null, 쓰거나 밖에서 고치면 바뀐다', async () => {
+    const root = dir({ 'tablemanager.json': '{}' });
+    const p = await openProject(root);
+    expect(await tableStamp(p, 'Item')).toBeNull();
+    await writeTable(p, 'Item', DOC);
+    const a = await tableStamp(p, 'Item');
+    expect(a).toEqual({ lastModified: expect.any(Number), size: new TextEncoder().encode(serializeKgtm(DOC)).length });
+    expect(await tableStamp(p, 'Item')).toEqual(a);
+    touch(root.children.get('Data') as Dir, 'Item.kgtm', 'x');
+    const b = await tableStamp(p, 'Item');
+    expect(b).not.toEqual(a);
+    expect(b?.size).toBe(1);
+  });
+
   it('없으면 null (Data 폴더가 없어도)', async () => {
     const p = await openProject(dir({ 'tablemanager.json': '{}' }));
     expect(await readTable(p, 'Item')).toBeNull();

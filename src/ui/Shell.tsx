@@ -9,10 +9,13 @@ import type {
   openFolder as realOpenFolder,
   readTable as realReadTable,
   tableExists as realTableExists,
+  tableStamp as realTableStamp,
   writeSettings as realWriteSettings,
   writeTable as realWriteTable,
+  FileStamp,
   ProjectFolder,
 } from '../platform/project';
+import { sameStamp } from '../platform/project';
 import { copyDirError } from '../project/settings';
 import ExportPanel, { type AssetsState, type ExportTarget, type RunOutcome } from './ExportPanel';
 import ImportDialog, { nameError, type ImportDeps } from './ImportDialog';
@@ -25,6 +28,7 @@ export interface ShellDeps {
   writeTable: typeof realWriteTable;
   writeSettings: typeof realWriteSettings;
   tableExists: typeof realTableExists;
+  tableStamp: typeof realTableStamp;
   openFolder: typeof realOpenFolder;
   launchedTableName: typeof realLaunchedTableName;
   importDeps: ImportDeps;
@@ -60,6 +64,8 @@ export const OUTSIDE_FOLDER_NOTICE = '작업 폴더 밖의 파일이에요. 작�
 
 const START: Selection = { row: 1, col: 1, row2: 1, col2: 1 };
 const SAVE_FAILED_EXPORT = '저장 실패로 내보내지 않음';
+const CHANGED_ELSEWHERE = '다른 곳에서 이 테이블 파일이 바뀌었어요. 덮어쓸까요?';
+const NOT_OVERWRITTEN = '다른 곳에서 바뀐 파일을 덮어쓰지 않았어요';
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -117,6 +123,10 @@ export default function Shell({
   const unsubscribe = useRef(new Map<string, () => void>());
   const loads = useRef(new Map<string, number>());
   const saving = useRef(new Map<string, Promise<string | null>>());
+  // 읽거나 저장한 때의 파일 표시. 저장 전에 다시 보고 다르면 다른 곳에서 바뀐 것이다.
+  const stamps = useRef(new Map<string, FileStamp | null>());
+  // 그리드·수식줄에 확정 전 글자가 있는지(창을 닫기 전에 묻는다).
+  const draftPending = useRef(false);
   const [, rerender] = useReducer((x: number) => x + 1, 0);
   const [current, setCurrentState] = useState<string | null>(null);
   const currentRef = useRef<string | null>(null);
@@ -154,23 +164,48 @@ export default function Shell({
 
   const anyDirty = () => [...entries.current.values()].some((e) => e.kind === 'open' && e.model.dirty);
 
+  /** 목록·가져오기가 준 이름으로 연 테이블의 이름을 찾는다(대소문자 무시). */
+  const entryName = (name: string): string | undefined => {
+    if (entries.current.has(name)) return name;
+    const lower = name.toLowerCase();
+    return [...entries.current.keys()].find((k) => k.toLowerCase() === lower);
+  };
+
+  /** 연 테이블을 메모리에서 지운다. 읽는 중이던 것은 끝나도 넣지 않는다. */
+  const drop = (name: string) => {
+    loads.current.set(name, (loads.current.get(name) ?? 0) + 1);
+    stamps.current.delete(name);
+    setEntry(name, null);
+  };
+
   // 파일을 읽어 연다. 형식이 틀리거나 없으면 빈 표로 열지 않고 까닭을 보인다.
   const load = async (name: string) => {
     const token = (loads.current.get(name) ?? 0) + 1;
     loads.current.set(name, token);
     setEntry(name, { kind: 'loading' });
     let entry: Entry;
+    let stamp: FileStamp | null = null;
     try {
       const f = folderRef.current;
+      // 표시를 먼저 읽는다: 그 뒤에 바뀌면 저장할 때 알아챈다.
+      stamp = await deps.tableStamp(f, name);
       const doc = await deps.readTable(f, name);
-      entry =
-        doc === null
-          ? { kind: 'error', message: `${f.settings.dataDir}/${name}.kgtm 파일이 없어요` }
-          : openEntry(TableModel.open(doc));
+      if (doc === null) {
+        entry = { kind: 'error', message: `${f.settings.dataDir}/${name}.kgtm 파일이 없어요` };
+      } else {
+        try {
+          entry = openEntry(TableModel.open(doc));
+        } catch (e) {
+          entry = { kind: 'error', message: `계산 엔진이 이 테이블을 읽지 못했어요 (${errText(e)})` };
+        }
+      }
     } catch (e) {
       entry = { kind: 'error', message: errText(e) };
     }
-    if (loads.current.get(name) === token) setEntry(name, entry);
+    if (loads.current.get(name) !== token) return;
+    if (entry.kind === 'open') stamps.current.set(name, stamp);
+    else stamps.current.delete(name);
+    setEntry(name, entry);
   };
 
   const select = (name: string) => {
@@ -182,8 +217,9 @@ export default function Shell({
 
   /** 저장 안 한 편집이 있으면 쓴다. 실패하면 까닭, 아니면 null. 편집 내용은 실패해도 그대로 남는다. */
   const save = async (name: string): Promise<string | null> => {
-    const pending = saving.current.get(name);
-    if (pending) await pending;
+    // 앞선 저장이 모두 끝날 때까지 기다린다(같은 파일을 두 곳에서 동시에 쓰지 않게).
+    let pending: Promise<string | null> | undefined;
+    while ((pending = saving.current.get(name))) await pending;
     const e = entries.current.get(name);
     if (e?.kind !== 'open' || !e.model.dirty) return null;
     const { model } = e;
@@ -191,7 +227,18 @@ export default function Shell({
     const text = serializeKgtm(doc);
     const run = (async () => {
       try {
-        await deps.writeTable(folderRef.current, name, doc);
+        const f = folderRef.current;
+        if (stamps.current.has(name)) {
+          const now = await deps.tableStamp(f, name);
+          if (!sameStamp(stamps.current.get(name) ?? null, now) && !window.confirm(CHANGED_ELSEWHERE)) return NOT_OVERWRITTEN;
+        }
+        await deps.writeTable(f, name, doc);
+        try {
+          stamps.current.set(name, await deps.tableStamp(f, name));
+        } catch {
+          // 표시를 못 읽으면 다음 저장 때 묻지 않는다(쓰기는 끝났다).
+          stamps.current.delete(name);
+        }
         // 쓰는 동안 더 고쳤으면 그 편집은 저장 안 한 채로 둔다.
         if (serializeKgtm(model.toDoc()) === text) model.markSaved();
         return null;
@@ -228,7 +275,7 @@ export default function Shell({
     };
     // 저장 안 한 편집이 있으면 창을 닫기 전에 브라우저가 묻게 한다.
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!anyDirty()) return;
+      if (!anyDirty() && !draftPending.current) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -272,9 +319,10 @@ export default function Shell({
     } catch (e) {
       setAlert(`테이블 목록을 다시 읽지 못했어요: ${errText(e)}`);
     }
-    for (const name of imported) {
-      const e = entries.current.get(name);
-      if (!e) continue;
+    for (const importedName of imported) {
+      const name = entryName(importedName);
+      if (name === undefined) continue;
+      const e = entries.current.get(name)!;
       if (
         e.kind === 'open' &&
         e.model.dirty &&
@@ -285,7 +333,7 @@ export default function Shell({
         continue;
       }
       if (name === currentRef.current) void load(name);
-      else setEntry(name, null);
+      else drop(name);
     }
   };
 
@@ -314,6 +362,12 @@ export default function Shell({
     } catch (e) {
       return fail(`만들지 못했어요: ${errText(e)}`);
     }
+    let stamp: FileStamp | null | undefined;
+    try {
+      stamp = await deps.tableStamp(f, name);
+    } catch {
+      stamp = undefined;
+    }
     const settings = { ...f.settings, tables: [...f.settings.tables, name] };
     try {
       await deps.writeSettings(f, settings);
@@ -322,6 +376,8 @@ export default function Shell({
     }
     setFolder({ ...f, settings });
     setCreating(null);
+    if (stamp === undefined) stamps.current.delete(name);
+    else stamps.current.set(name, stamp);
     setEntry(name, openEntry(TableModel.open(doc)));
     setCurrent(name);
     setAlert('');
@@ -549,6 +605,9 @@ export default function Shell({
                 onSheet={(sheet) => updateCurrent({ sheet })}
                 onSelect={(selection) => updateCurrent({ selection })}
                 findRequest={findRequest}
+                onDraft={(pending) => {
+                  draftPending.current = pending;
+                }}
               />
             )}
           </main>

@@ -112,15 +112,39 @@ describe('ImportDialog', () => {
     expect(screen.getByText('12')).toBeTruthy();
   });
 
-  it('읽지 못한 tablemanager.json은 덮어쓰지 않고 안내한다', async () => {
+  it('읽지 못한 tablemanager.json이면 가져오기를 막고 아무것도 쓰지 않는다', async () => {
     const deps = makeDeps({ picked: ['NEW_T'] });
+    render(<ImportDialog folder={project({ settingsError: 'tablemanager.json의 dataDir 형식이 맞지 않아요: /x' })} deps={deps} onDone={() => {}} />);
+    expect(screen.getByText(/tablemanager.json 형식이 맞지 않아 가져올 수 없어요/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: '엑셀 파일 고르기' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(deps.pickXlsx).not.toHaveBeenCalled();
+    expect(deps.writeTable).not.toHaveBeenCalled();
+    expect(deps.writeSettings).not.toHaveBeenCalled();
+  });
+
+  it('목록에 대소문자만 다른 이름이 있으면 그 이름으로 쓰고 목록에 더하지 않는다', async () => {
+    const deps = makeDeps({ picked: ['PL_CHARACTER'], existing: ['PL_Character'] });
+    const onDone = vi.fn();
     const user = userEvent.setup();
-    render(<ImportDialog folder={project({ settingsError: 'tablemanager.json 형식이 맞지 않아요: JSON으로 읽을 수 없어요' })} deps={deps} onDone={() => {}} />);
+    render(<ImportDialog folder={project({ settings: { tables: ['PL_Character'] } })} deps={deps} onDone={onDone} />);
     await user.click(screen.getByRole('button', { name: '엑셀 파일 고르기' }));
     await user.click(await screen.findByRole('button', { name: '모두 가져오기' }));
-    expect(await screen.findByText(/tablemanager.json 형식이 맞지 않아 목록을 갱신하지 못했어요/)).toBeTruthy();
-    expect(deps.writeTable).toHaveBeenCalledTimes(1);
-    expect(deps.writeSettings).not.toHaveBeenCalled();
+    await screen.findByText('성공 1');
+    expect(deps.tableExists.mock.calls[0][1]).toBe('PL_Character');
+    expect(deps.writeTable.mock.calls[0][1]).toBe('PL_Character');
+    expect((deps.writeSettings.mock.calls[0][1] as ProjectSettings).tables).toEqual(['PL_Character']);
+    await user.click(screen.getByRole('button', { name: '확인' }));
+    expect(onDone.mock.calls[0][1]).toEqual(['PL_Character']);
+  });
+
+  it('대소문자만 다른 파일을 함께 고르면 하나만 가져온다', async () => {
+    const deps = makeDeps({ picked: ['pl_new', 'PL_NEW'] });
+    const user = userEvent.setup();
+    render(<ImportDialog folder={project()} deps={deps} onDone={() => {}} />);
+    await user.click(screen.getByRole('button', { name: '엑셀 파일 고르기' }));
+    await user.click(await screen.findByRole('button', { name: '모두 가져오기' }));
+    await screen.findByText('성공 1');
+    expect((deps.writeSettings.mock.calls[0][1] as ProjectSettings).tables).toEqual(['OLD', 'PL_NEW']);
   });
 
   it('잘못된 테이블 이름은 읽고 쓰기 전에 실패로 처리한다', async () => {

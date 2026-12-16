@@ -238,7 +238,7 @@ describe('붙여넣기·잘라내기 거절 안내', () => {
     });
     await user.click(cell('A5'));
     fireEvent.paste(editor(), { clipboardData: fakeClipboard('1\t2') });
-    expect(status()).toContain('붙여넣지 못했어요: 엔진 거부');
+    expect(status()).toContain('붙여넣지 못했어요: 그 자리에는 붙일 수 없어요 (엔진 거부)');
   });
 
   it('같은 시트로 옮길 수 없는 잘라내기도 안내한다', async () => {

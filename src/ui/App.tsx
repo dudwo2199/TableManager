@@ -13,6 +13,7 @@ import {
   projectExportFs as realProjectExportFs,
   readTable as realReadTable,
   tableExists as realTableExists,
+  tableStamp as realTableStamp,
   writeSettings as realWriteSettings,
   writeTable as realWriteTable,
   type OpenedFolder,
@@ -60,6 +61,7 @@ const defaultDeps: AppDeps = {
   writeTable: realWriteTable,
   writeSettings: realWriteSettings,
   tableExists: realTableExists,
+  tableStamp: realTableStamp,
   projectExportFs: realProjectExportFs,
   exportAll: realExportAll,
 };

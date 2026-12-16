@@ -7,6 +7,26 @@ export interface Dir {
 
 export const writeState = { fail: false, aborted: 0 };
 
+// 파일마다 마지막으로 바뀐 때(가짜 시계). 핸들로 쓰거나 touch로 바꾸면 늘어난다.
+const mtimes = new WeakMap<Dir, Map<string, number>>();
+let clock = 1000;
+
+function stampOf(d: Dir, name: string): number {
+  return mtimes.get(d)?.get(name) ?? 0;
+}
+
+function bump(d: Dir, name: string): void {
+  let m = mtimes.get(d);
+  if (!m) mtimes.set(d, (m = new Map()));
+  m.set(name, ++clock);
+}
+
+/** 다른 프로그램이 파일을 고친 것처럼 내용을 바꾸고 바뀐 때를 늘린다. */
+export function touch(d: Dir, name: string, content: Node): void {
+  d.children.set(name, content);
+  bump(d, name);
+}
+
 export function dir(entries: Record<string, Node> = {}): Dir {
   return { kind: 'dir', children: new Map(Object.entries(entries)) };
 }
@@ -49,6 +69,8 @@ export function handle(d: Dir, extra: Record<string, unknown> = {}): FileSystemD
           const cur = d.children.get(name);
           const bytes = typeof cur === 'string' ? new TextEncoder().encode(cur) : (cur as Uint8Array);
           return {
+            lastModified: stampOf(d, name),
+            size: bytes.byteLength,
             async arrayBuffer() {
               return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
             },
@@ -70,6 +92,7 @@ export function handle(d: Dir, extra: Record<string, unknown> = {}): FileSystemD
             },
             async close() {
               d.children.set(name, buf);
+              bump(d, name);
             },
           };
         },

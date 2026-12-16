@@ -3,9 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import Shell, { type ShellDeps } from './Shell';
 import type { ExportResult } from '../export/runner';
-import { KgtmFormatError } from '../kgtm/format';
+import { KgtmFormatError, serializeKgtm } from '../kgtm/format';
 import type { KgtmCell, KgtmDoc } from '../kgtm/types';
-import type { ProjectFolder } from '../platform/project';
+import { dir, handle, touch, type Dir } from '../platform/fakeFs.testutil';
+import { readTable, tableStamp, writeTable, type ProjectFolder } from '../platform/project';
 import type { ProjectSettings } from '../project/settings';
 import type { ImportDeps } from './ImportDialog';
 
@@ -52,6 +53,7 @@ function setup(opts: { files?: Record<string, FileValue>; folder?: ProjectFolder
     writeTable: vi.fn(async (_p: ProjectFolder, _name: string, _doc: KgtmDoc) => {}),
     writeSettings: vi.fn(async (_p: ProjectFolder, _s: ProjectSettings) => {}),
     tableExists: vi.fn(async (_p: ProjectFolder, name: string) => name in files),
+    tableStamp: vi.fn(async (_p: ProjectFolder, _name: string) => ({ lastModified: 1, size: 1 })),
     openFolder: vi.fn(async () => folder),
     importDeps: (opts.importDeps ?? {}) as ImportDeps,
   };
@@ -154,6 +156,22 @@ describe('Shell 목록과 열기', () => {
   });
 });
 
+describe('Shell 계산 엔진 오류', () => {
+  it('계산 엔진이 테이블을 받지 못하면 한국어 안내 뒤에 원문을 붙인다', async () => {
+    const doc: KgtmDoc = {
+      format: 'tablemanager-table',
+      version: 1,
+      sheets: [
+        { name: 'S', columns: [], frozen: { rows: 4, cols: 0 }, rows: [] },
+        { name: 's', columns: [], frozen: { rows: 4, cols: 0 }, rows: [] },
+      ],
+    };
+    const { user } = setup({ files: { PL_CHARACTER: doc, PL_STAGE: null } });
+    await user.click(tableButton('PL_CHARACTER'));
+    expect(await screen.findByText(/^열 수 없어요: 계산 엔진이 이 테이블을 읽지 못했어요 \(.+\)$/)).toBeTruthy();
+  });
+});
+
 describe('Shell 저장', () => {
   it('Ctrl+S는 writeTable을 한 번 부르고 점이 사라진다', async () => {
     const { user, deps } = setup();
@@ -212,6 +230,60 @@ describe('Shell 저장', () => {
     const saved = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(saved);
     expect(saved.defaultPrevented).toBe(false);
+  });
+
+  it('그리드에 입력 중인(확정 전) 글자가 원래 값과 다르면 beforeunload로 막는다', async () => {
+    const { user } = setup();
+    await openTable(user, 'PL_CHARACTER');
+    await typeIn(user, 'y');
+    const typing = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(typing);
+    expect(typing.defaultPrevented).toBe(true);
+    await user.keyboard('{Escape}');
+    const cancelled = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(cancelled);
+    expect(cancelled.defaultPrevented).toBe(false);
+  });
+
+  it('수식줄에 고치는 중인 글자도 beforeunload로 막는다', async () => {
+    const { user } = setup();
+    await openTable(user, 'PL_CHARACTER');
+    await user.click(screen.getByLabelText('수식'));
+    await user.keyboard('5');
+    const typing = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(typing);
+    expect(typing.defaultPrevented).toBe(true);
+    await user.keyboard('{Escape}');
+    const cancelled = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(cancelled);
+    expect(cancelled.defaultPrevented).toBe(false);
+  });
+
+  it('저장이 겹쳐도 파일은 한 번에 하나씩만 쓴다', async () => {
+    const { user, deps } = setup();
+    let inFlight = 0;
+    let max = 0;
+    const gates: (() => void)[] = [];
+    deps.writeTable.mockImplementation(async () => {
+      inFlight++;
+      max = Math.max(max, inFlight);
+      await new Promise<void>((r) => gates.push(r));
+      inFlight--;
+    });
+    await openTable(user, 'PL_CHARACTER');
+    await typeIn(user, 'x{Enter}');
+    await user.keyboard('{Control>}s{/Control}');
+    await waitFor(() => expect(gates).toHaveLength(1));
+    await typeIn(user, 'y{Enter}');
+    await user.keyboard('{Control>}s{/Control}');
+    await user.keyboard('{Control>}s{/Control}');
+    gates[0]();
+    await waitFor(() => expect(gates).toHaveLength(2));
+    gates[1]();
+    await waitFor(() => expect(dot('PL_CHARACTER')).toBeNull());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(deps.writeTable).toHaveBeenCalledTimes(2);
+    expect(max).toBe(1);
   });
 
   it('저장 안 한 테이블이 있으면 작업 폴더를 바꾸기 전에 묻는다', async () => {
@@ -403,6 +475,134 @@ describe('Shell 엑셀에서 가져오기', () => {
     await runImport(user);
     await waitFor(() => expect(cell('A5')?.textContent).toBe('999'));
     expect(dot('PL_CHARACTER')).toBeNull();
+  });
+});
+
+describe('Shell 가져오기와 이름 대소문자·읽는 중', () => {
+  function deps2(files: Record<string, FileValue>, picked: string, newDoc: KgtmDoc): Partial<ImportDeps> {
+    return {
+      pickXlsx: vi.fn(async () => [{ name: picked, data: new ArrayBuffer(0) }]),
+      tableExists: vi.fn(async (_p, name) => name in files),
+      confirmOverwrite: vi.fn(async () => true),
+      importXlsx: vi.fn(() => ({ doc: newDoc, cached: [] })) as unknown as ImportDeps['importXlsx'],
+      writeTable: vi.fn(async (_p, name, doc) => {
+        files[name] = doc;
+      }),
+      writeSettings: vi.fn(async () => {}),
+      buildImportReport: vi.fn(() => ({ mismatches: [], unsupported: [] })),
+    };
+  }
+
+  async function runImport(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: '엑셀에서 가져오기' }));
+    await user.click(await screen.findByRole('button', { name: '엑셀 파일 고르기' }));
+    await user.click(await screen.findByRole('button', { name: '모두 가져오기' }));
+    await user.click(await screen.findByRole('button', { name: '확인' }));
+  }
+
+  it('목록의 PL_Character에 PL_CHARACTER.xlsx를 가져오면 목록은 하나, 편집이 있으면 묻는다', async () => {
+    const files: Record<string, FileValue> = { PL_Character: docOf([[1], [], [], [], [100]]) };
+    const { user, deps } = setup({
+      files,
+      folder: project({ tables: ['PL_Character'] }),
+      importDeps: deps2(files, 'PL_CHARACTER', docOf([[1], [], [], [], [999]])),
+    });
+    await openTable(user, 'PL_Character');
+    await typeIn(user, 'x{Enter}');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await runImport(user);
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(confirm.mock.calls[0][0]).toContain('PL_Character');
+    expect(Object.keys(files)).toEqual(['PL_Character']);
+    expect((deps.importDeps.writeSettings as ReturnType<typeof vi.fn>).mock.calls[0][1].tables).toEqual(['PL_Character']);
+    const list = screen.getByRole('list', { name: '테이블' });
+    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual(['PL_Character']);
+    expect(dot('PL_Character')).toBeTruthy();
+  });
+
+  it('목록의 PL_Character에 PL_CHARACTER.xlsx를 가져오면 편집 없는 열린 테이블은 다시 연다', async () => {
+    const files: Record<string, FileValue> = { PL_Character: docOf([[1], [], [], [], [100]]) };
+    const { user } = setup({
+      files,
+      folder: project({ tables: ['PL_Character'] }),
+      importDeps: deps2(files, 'PL_CHARACTER', docOf([[1], [], [], [], [999]])),
+    });
+    await openTable(user, 'PL_Character');
+    await runImport(user);
+    await waitFor(() => expect(cell('A5')?.textContent).toBe('999'));
+  });
+
+  it('읽는 중이던 테이블을 가져오기가 바꾸면, 늦게 끝난 옛 읽기를 버리고 다시 읽는다', async () => {
+    const files: Record<string, FileValue> = {
+      PL_CHARACTER: docOf([[1], [], [], [], [100]]),
+      PL_STAGE: docOf([[1], [], [], [], [200]]),
+    };
+    const { user, deps } = setup({ files, importDeps: deps2(files, 'PL_STAGE', docOf([[1], [], [], [], [999]])) });
+    let finish: (d: KgtmDoc) => void = () => {};
+    deps.readTable.mockImplementationOnce(() => new Promise<KgtmDoc | null>((r) => (finish = r)));
+    await user.click(tableButton('PL_STAGE'));
+    await openTable(user, 'PL_CHARACTER');
+    await runImport(user);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    finish(docOf([[1], [], [], [], [200]]));
+    await new Promise((r) => setTimeout(r, 0));
+    await openTable(user, 'PL_STAGE');
+    await waitFor(() => expect(cell('A5')?.textContent).toBe('999'));
+  });
+});
+
+describe('Shell 밖에서 바뀐 파일', () => {
+  it('저장 전에 파일이 다른 곳에서 바뀌었으면 묻고, 취소하면 쓰지 않고 편집을 남긴다', async () => {
+    const PROMPT = '다른 곳에서 이 테이블 파일이 바뀌었어요. 덮어쓸까요?';
+    const data = dir({ 'PL_CHARACTER.kgtm': serializeKgtm(docOf([[1], [], [], [], [100]])) });
+    const root = dir({ Data: data });
+    const folder: ProjectFolder = { ...project({ tables: ['PL_CHARACTER'] }), root: handle(root) };
+    const deps = {
+      readTable,
+      writeTable,
+      tableStamp,
+      writeSettings: vi.fn(async () => {}),
+      tableExists: vi.fn(async () => true),
+      openFolder: vi.fn(async () => folder),
+      launchedTableName: vi.fn(async () => null),
+      importDeps: {} as ImportDeps,
+    };
+    render(
+      <Shell
+        folder={folder}
+        deps={deps as ShellDeps}
+        assets={{ ready: false, needsPermission: false }}
+        assetsWarning=""
+        onPickAssets={vi.fn()}
+        onRegrantAssets={vi.fn()}
+        onExport={vi.fn(async () => [])}
+        onChangeWorkspace={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    const file = () => (data as Dir).children.get('PL_CHARACTER.kgtm') as string;
+    await openTable(user, 'PL_CHARACTER');
+    await typeIn(user, 'x{Enter}');
+    touch(data, 'PL_CHARACTER.kgtm', 'EXTERNAL');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await user.keyboard('{Control>}s{/Control}');
+    expect(await screen.findByText(/^저장하지 못했어요: .*편집 내용은 그대로 있어요\.$/)).toBeTruthy();
+    expect(confirm).toHaveBeenCalledWith(PROMPT);
+    expect(file()).toBe('EXTERNAL');
+    expect(dot('PL_CHARACTER')).toBeTruthy();
+
+    confirm.mockReturnValue(true);
+    await user.keyboard('{Control>}s{/Control}');
+    await waitFor(() => expect(dot('PL_CHARACTER')).toBeNull());
+    expect(file()).toContain('"x"');
+
+    // 내가 저장한 뒤에는 다시 묻지 않는다.
+    confirm.mockClear();
+    await typeIn(user, 'y{Enter}');
+    await user.keyboard('{Control>}s{/Control}');
+    await waitFor(() => expect(dot('PL_CHARACTER')).toBeNull());
+    expect(confirm).not.toHaveBeenCalled();
+    expect(file()).toContain('"y"');
   });
 });
 

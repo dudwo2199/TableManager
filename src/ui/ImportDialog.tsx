@@ -83,6 +83,10 @@ interface TableResult {
 }
 
 const BAD_NAME = /[/\\:*?"<>|]/;
+const SETTINGS_BROKEN =
+  'tablemanager.json 형식이 맞지 않아 가져올 수 없어요. 기본 Data 폴더에 쓰게 되거나 목록을 갱신할 수 없어서예요. 파일을 고친 뒤 폴더를 다시 열어 주세요.';
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const REPORT_ROWS = 50;
 
 /** 테이블 이름이 파일 이름으로 쓸 수 있는지. 문제가 없으면 null. */
@@ -148,6 +152,8 @@ function ReportView({ report }: { report: ImportReport }) {
 
 export default function ImportDialog({ folder, deps, onDone }: Props) {
   const legacy = folder.kind === 'legacy';
+  // 읽지 못한 tablemanager.json이면 dataDir이 기본값이라 엉뚱한 곳에 쓰게 된다.
+  const blocked = folder.kind === 'project' && folder.settingsError !== null;
   const [items, setItems] = useState<Item[] | null>(() => (folder.kind === 'legacy' ? folder.tables.map((name) => ({ name })) : null));
   const [selected, setSelected] = useState<Set<string>>(() => new Set(folder.kind === 'legacy' ? folder.tables : []));
   const [running, setRunning] = useState(false);
@@ -184,8 +190,12 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
     try {
       const picked = await deps.pickXlsx();
       if (picked.length === 0) return;
-      // 같은 이름을 두 번 고르면 마지막 것만 쓴다.
-      const byName = new Map(picked.map((p) => [p.name, { name: p.name, data: p.data }]));
+      // 목록에 대소문자만 다른 이름이 있으면 목록의 이름을 쓴다(목록에 둘이 생기지 않게).
+      // 같은 이름(대소문자 무시)을 두 번 고르면 마지막 것만 쓴다.
+      const listed = folder.kind === 'project' ? folder.settings.tables : [];
+      const byName = new Map(
+        picked.map((p) => [p.name.toLowerCase(), { name: listed.find((t) => sameName(t, p.name)) ?? p.name, data: p.data }]),
+      );
       const next = [...byName.values()];
       setItems(next);
       setSelected(new Set(next.map((i) => i.name)));
@@ -209,6 +219,7 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
   }
 
   async function run() {
+    if (blocked) return;
     if (chosen.length === 0) {
       setMessage('가져올 테이블을 고르세요.');
       return;
@@ -239,13 +250,13 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
       const settings: ProjectSettings =
         folder.kind === 'legacy'
           ? settingsFromLegacy(okNames, folder.copyDir)
-          : { ...folder.settings, tables: [...folder.settings.tables, ...okNames.filter((n) => !folder.settings.tables.includes(n))] };
+          : {
+              ...folder.settings,
+              tables: [...folder.settings.tables, ...okNames.filter((n) => !folder.settings.tables.some((t) => sameName(t, n)))],
+            };
       setFinal(settings);
       setImported(okNames);
-      if (folder.kind === 'project' && folder.settingsError !== null) {
-        // 읽지 못한 tablemanager.json을 기본값으로 덮어쓰면 사용자 설정이 사라진다.
-        setError('tablemanager.json 형식이 맞지 않아 목록을 갱신하지 못했어요. .kgtm 파일은 저장했어요. 파일을 고친 뒤 폴더를 다시 열어 주세요.');
-      } else if (okNames.length > 0) {
+      if (okNames.length > 0) {
         try {
           await deps.writeSettings(target, settings);
         } catch (e) {
@@ -274,7 +285,7 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
             {legacy && <p className="note">{`${list.length}개 테이블을 .kgtm 파일로 바꿔요. 한 번만 하면 돼요.`}</p>}
           </div>
           {items === null ? (
-            <button type="button" className="btn" disabled={running} onClick={() => void pick()}>
+            <button type="button" className="btn" disabled={running || blocked} onClick={() => void pick()}>
               엑셀 파일 고르기
             </button>
           ) : (
@@ -291,6 +302,7 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
         </div>
         <div className="col-right">
           {message !== '' && <p className="note">{message}</p>}
+          {blocked && <p className="error-text">{SETTINGS_BROKEN}</p>}
           {error !== '' && <p className="error-text">{error}</p>}
           {total > 0 && (
             <div className="results">
@@ -331,7 +343,7 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
               </button>
             )}
             {items !== null && (
-              <button type="button" className="btn-primary" disabled={running} onClick={() => void run()}>
+              <button type="button" className="btn-primary" disabled={running || blocked} onClick={() => void run()}>
                 {label}
               </button>
             )}

@@ -15,10 +15,12 @@ export interface TableEditorProps {
   onSelect: (sel: Selection) => void;
   /** 값이 바뀔 때마다 찾기 창을 연다. */
   findRequest: number;
+  /** 그리드나 수식줄에 확정 전 글자(원래 값과 다른)가 있는지가 바뀔 때 불린다. */
+  onDraft?: (pending: boolean) => void;
 }
 
 /** 테이블 하나의 편집 화면: 수식줄, 그리드, 시트 탭과 상태줄. */
-export default function TableEditor({ model, sheet, selection, onSheet, onSelect, findRequest }: TableEditorProps) {
+export default function TableEditor({ model, sheet, selection, onSheet, onSelect, findRequest, onDraft }: TableEditorProps) {
   useModelRevision(model);
   const [notice, showNotice] = useNotice();
   const wrap = useRef<HTMLDivElement>(null);
@@ -34,6 +36,12 @@ export default function TableEditor({ model, sheet, selection, onSheet, onSelect
     if (active !== sheet) onSheet(active);
   });
 
+  const drafts = useRef({ grid: false, bar: false });
+  const reportDraft = (which: 'grid' | 'bar') => (pending: boolean) => {
+    drafts.current[which] = pending;
+    onDraft?.(drafts.current.grid || drafts.current.bar);
+  };
+
   const goTo = (row: number, col: number) => {
     onSelect({ row, col, row2: row, col2: col });
     wrap.current?.querySelector<HTMLInputElement>('.grid-editor')?.focus({ preventScroll: true });
@@ -41,7 +49,7 @@ export default function TableEditor({ model, sheet, selection, onSheet, onSelect
 
   return (
     <div className="table-editor" ref={wrap}>
-      <FormulaBar model={model} sheet={active} selection={selection} />
+      <FormulaBar model={model} sheet={active} selection={selection} onDraft={reportDraft('bar')} />
       <Grid
         model={model}
         sheet={active}
@@ -49,6 +57,7 @@ export default function TableEditor({ model, sheet, selection, onSheet, onSelect
         onSelect={onSelect}
         onNotice={showNotice}
         findRequest={findRequest}
+        onDraft={reportDraft('grid')}
       />
       <div className="sheet-bar">
         <SheetTabs model={model} sheet={active} onSheet={onSheet} onNotice={showNotice} />

@@ -104,6 +104,8 @@ export interface GridProps {
   viewport?: { width: number; height: number };
   /** 값이 바뀔 때마다 찾기 창을 연다(메뉴의 [찾기]). */
   findRequest?: number;
+  /** 입력 중인(확정 전) 글자가 원래 값과 다른지가 바뀔 때 불린다(창 닫기 전 확인용). */
+  onDraft?: (pending: boolean) => void;
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -209,7 +211,17 @@ const GridRow = memo(function GridRow({ r, ctx, selFrom, selTo, activeCol }: Row
   );
 });
 
-export default function Grid({ model, sheet, selection, onSelect, onEdit, onNotice, viewport, findRequest }: GridProps) {
+export default function Grid({
+  model,
+  sheet,
+  selection,
+  onSelect,
+  onEdit,
+  onNotice,
+  viewport,
+  findRequest,
+  onDraft,
+}: GridProps) {
   const rev = useModelRevision(model);
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLInputElement>(null);
@@ -251,6 +263,15 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, onNoti
     return () => ro.disconnect();
   }, [viewport]);
   const vp = viewport ?? (measured.width > 0 && measured.height > 0 ? measured : FALLBACK_VIEWPORT);
+
+  // 확정 전 글자가 원래 값과 다른지 알린다. 그리드가 사라지면 없는 것으로 알린다.
+  const draftPending = editing !== null && editing.draft !== editing.original;
+  const onDraftRef = useRef(onDraft);
+  onDraftRef.current = onDraft;
+  useEffect(() => {
+    onDraftRef.current?.(draftPending);
+  }, [draftPending]);
+  useEffect(() => () => onDraftRef.current?.(false), []);
 
   useEffect(() => {
     const up = () => {
@@ -434,7 +455,7 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, onNoti
       range = internal ? model.pasteInternal(mem!.clip, sheet, selection) : model.pasteValues(sheet, selection, fromTsv(text));
     } catch (err) {
       // 엔진이 거부했다(시트 크기를 넘는 자리 등). 모델은 바뀌지 않았다.
-      onNotice?.(`붙여넣지 못했어요: ${err instanceof Error ? err.message : String(err)}`);
+      onNotice?.(`붙여넣지 못했어요: 그 자리에는 붙일 수 없어요 (${err instanceof Error ? err.message : String(err)})`);
       return;
     }
     if (!range && internal) {

@@ -136,6 +136,29 @@ export async function launchedTableName(p: ProjectFolder, file: FileSystemFileHa
   return leaf.toLowerCase().endsWith('.kgtm') && leaf.length > 5 ? leaf.slice(0, -5) : null;
 }
 
+/** 파일이 바뀌었는지 알아보는 표시(마지막으로 바뀐 때와 크기). */
+export interface FileStamp {
+  lastModified: number;
+  size: number;
+}
+
+export function sameStamp(a: FileStamp | null, b: FileStamp | null): boolean {
+  return a === null || b === null ? a === b : a.lastModified === b.lastModified && a.size === b.size;
+}
+
+/** `<dataDir>/<name>.kgtm`의 표시. 없으면 null. 읽은 뒤·저장한 뒤 다른 곳에서 바뀌었는지 볼 때 쓴다. */
+export async function tableStamp(p: ProjectFolder, name: string): Promise<FileStamp | null> {
+  const dir = await subDir(p.root, p.settings.dataDir, false);
+  if (dir === null) return null;
+  try {
+    const file = await (await dir.getFileHandle(`${name}.kgtm`)).getFile();
+    return { lastModified: file.lastModified, size: file.size };
+  } catch (e) {
+    if (isNotFound(e)) return null;
+    throw e;
+  }
+}
+
 export async function tableExists(p: ProjectFolder, name: string): Promise<boolean> {
   const dir = await subDir(p.root, p.settings.dataDir, false);
   if (dir === null) return false;

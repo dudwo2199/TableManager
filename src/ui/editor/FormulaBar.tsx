@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TableModel } from '../../editor/model';
 import { colLetter } from '../../export/convert';
 import { editText } from '../../kgtm/format';
@@ -16,10 +16,12 @@ export interface FormulaBarProps {
   model: TableModel;
   sheet: number;
   selection: Selection;
+  /** 고치는 중인(확정 전) 글자가 원래 값과 다른지가 바뀔 때 불린다(창 닫기 전 확인용). */
+  onDraft?: (pending: boolean) => void;
 }
 
 /** 셀 주소 / fx 원래 값 / 결과. 수식 칸에서 고치고 Enter(또는 다른 곳을 누르면) 확정, Esc 취소. */
-export default function FormulaBar({ model, sheet, selection }: FormulaBarProps) {
+export default function FormulaBar({ model, sheet, selection, onDraft }: FormulaBarProps) {
   useModelRevision(model);
   const { row, col } = selection;
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -27,6 +29,14 @@ export default function FormulaBar({ model, sheet, selection }: FormulaBarProps)
   const mine = draft && draft.sheet === sheet && draft.row === row && draft.col === col ? draft : null;
   const value = model.value(sheet, row, col);
   const error = value !== null && typeof value === 'object' && value.kind === 'error';
+
+  const draftPending = draft !== null && draft.text !== editText(model.input(draft.sheet, draft.row, draft.col));
+  const onDraftRef = useRef(onDraft);
+  onDraftRef.current = onDraft;
+  useEffect(() => {
+    onDraftRef.current?.(draftPending);
+  }, [draftPending]);
+  useEffect(() => () => onDraftRef.current?.(false), []);
 
   // 고치기 시작한 셀에 쓴다(그 사이 다른 셀을 골라도).
   const commit = () => {
