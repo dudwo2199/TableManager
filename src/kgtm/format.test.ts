@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import {
+  KgtmFormatError,
+  cellFromInput,
+  displayText,
+  isFormula,
+  parseKgtm,
+  serializeKgtm,
+} from './format';
+import type { KgtmDoc } from './types';
+
+const EXAMPLE: KgtmDoc = {
+  format: 'tablemanager-table',
+  version: 1,
+  sheets: [
+    {
+      name: 'PL_ITEM',
+      columns: [{ width: 80 }, { width: 160, type: 'image', imageDir: 'Icons/Items' }],
+      frozen: { rows: 4, cols: 1 },
+      rows: [
+        [1, 1],
+        [],
+        ['아이템 번호', '아이콘'],
+        ['iID', 'icon'],
+        ['=2000+ROW()-4', 'icon_sword.png'],
+      ],
+    },
+    { name: 'def', columns: [], frozen: { rows: 4, cols: 0 }, rows: [] },
+  ],
+};
+
+const EXAMPLE_TEXT = `{
+  "format": "tablemanager-table",
+  "version": 1,
+  "sheets": [
+    {
+      "name": "PL_ITEM",
+      "columns": [
+        { "width": 80 },
+        { "width": 160, "type": "image", "imageDir": "Icons/Items" }
+      ],
+      "frozen": { "rows": 4, "cols": 1 },
+      "rows": [
+        [1, 1],
+        [],
+        ["아이템 번호", "아이콘"],
+        ["iID", "icon"],
+        ["=2000+ROW()-4", "icon_sword.png"]
+      ]
+    },
+    {
+      "name": "def",
+      "columns": [],
+      "frozen": { "rows": 4, "cols": 0 },
+      "rows": []
+    }
+  ]
+}
+`;
+
+describe('serializeKgtm', () => {
+  it('예시 문서를 들여쓰기 2칸, 행 한 줄, 마지막 줄바꿈 하나로 쓴다', () => {
+    const text = serializeKgtm(EXAMPLE);
+    expect(text).toBe(EXAMPLE_TEXT);
+    expect(text.endsWith('}\n')).toBe(true);
+    expect(text.endsWith('\n\n')).toBe(false);
+  });
+
+  it('왕복해도 같다', () => {
+    expect(serializeKgtm(parseKgtm(EXAMPLE_TEXT))).toBe(EXAMPLE_TEXT);
+  });
+
+  it('빈 시트, 빈 행, 날짜 셀, 한글, null 섞인 행도 왕복이 같다', () => {
+    const doc: KgtmDoc = {
+      format: 'tablemanager-table',
+      version: 1,
+      sheets: [
+        { name: '빈 시트', columns: [], frozen: { rows: 4, cols: 0 }, rows: [] },
+        {
+          name: '혼합',
+          columns: [{}, { width: 50 }],
+          frozen: { rows: 0, cols: 0 },
+          rows: [
+            [],
+            [null, 1.5, '가나다', true, false],
+            [{ v: 45000.5, fmt: 'datetime' }, { v: 3, fmt: 'duration' }, "'=A1", "''x"],
+            [null, null],
+          ],
+        },
+      ],
+    };
+    const text = serializeKgtm(doc);
+    expect(serializeKgtm(parseKgtm(text))).toBe(text);
+    expect(parseKgtm(text)).toEqual(doc);
+    expect(text).toContain('{ "v": 45000.5, "fmt": "datetime" }');
+    expect(text).toContain('[null, 1.5, "가나다", true, false]');
+  });
+});
+
+describe('parseKgtm', () => {
+  it('columns / frozen이 없으면 기본값으로 채운다', () => {
+    const doc = parseKgtm('{"format":"tablemanager-table","version":1,"sheets":[{"name":"def","rows":[]}]}');
+    expect(doc.sheets[0]).toEqual({ name: 'def', columns: [], frozen: { rows: 4, cols: 0 }, rows: [] });
+  });
+
+  it('문자열을 바꾸지 않는다', () => {
+    const doc = parseKgtm(
+      '{"format":"tablemanager-table","version":1,"sheets":[{"name":"s","rows":[["\'=A1","=B1"]]}]}',
+    );
+    expect(doc.sheets[0].rows[0]).toEqual(["'=A1", '=B1']);
+  });
+
+  it('format이 다르면 오류', () => {
+    expect(() => parseKgtm('{"format":"x","version":1,"sheets":[]}')).toThrow(KgtmFormatError);
+    expect(() => parseKgtm('{"format":"x","version":1,"sheets":[]}')).toThrow('테이블 파일이 아니에요');
+    expect(() => parseKgtm('not json')).toThrow('테이블 파일이 아니에요');
+  });
+
+  it('rows가 배열이 아니면 시트 이름을 넣어 오류', () => {
+    const text = '{"format":"tablemanager-table","version":1,"sheets":[{"name":"PL_ITEM","rows":5}]}';
+    expect(() => parseKgtm(text)).toThrow(KgtmFormatError);
+    expect(() => parseKgtm(text)).toThrow('PL_ITEM 시트: rows 형식이 맞지 않아요');
+  });
+
+  it('셀 값이 잘못되어도 시트 이름을 넣어 오류', () => {
+    const text = '{"format":"tablemanager-table","version":1,"sheets":[{"name":"S","rows":[[{"a":1}]]}]}';
+    expect(() => parseKgtm(text)).toThrow('S 시트: rows 형식이 맞지 않아요');
+  });
+});
+
+describe('셀 표기', () => {
+  it('isFormula', () => {
+    expect(isFormula('=A1')).toBe(true);
+    expect(isFormula("'=A1")).toBe(false);
+    expect(isFormula('A1')).toBe(false);
+    expect(isFormula(1)).toBe(false);
+    expect(isFormula(null)).toBe(false);
+  });
+
+  it('displayText', () => {
+    expect(displayText('=A1')).toBe('=A1');
+    expect(displayText("'=A1")).toBe('=A1');
+    expect(displayText("''x")).toBe("'x");
+    expect(displayText('abc')).toBe('abc');
+    expect(displayText(null)).toBe('');
+    expect(displayText(12.5)).toBe('12.5');
+    expect(displayText(true)).toBe('TRUE');
+    expect(displayText({ v: 45000, fmt: 'datetime' })).toBe('45000');
+  });
+
+  it('cellFromInput', () => {
+    expect(cellFromInput('=A1+1')).toBe('=A1+1');
+    expect(cellFromInput("'=A1")).toBe("''=A1");
+    expect(cellFromInput('12.5')).toBe(12.5);
+    expect(cellFromInput('true')).toBe(true);
+    expect(cellFromInput('FALSE')).toBe(false);
+    expect(cellFromInput('')).toBeNull();
+    expect(cellFromInput('abc')).toBe('abc');
+    expect(cellFromInput(' ')).toBe(' ');
+  });
+});

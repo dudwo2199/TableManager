@@ -1,0 +1,155 @@
+import type { KgtmCell, KgtmColumn, KgtmDoc, KgtmSheet } from './types';
+
+export class KgtmFormatError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'KgtmFormatError';
+  }
+}
+
+const DEFAULT_FROZEN = { rows: 4, cols: 0 };
+
+type Obj = Record<string, unknown>;
+
+function isObj(x: unknown): x is Obj {
+  return typeof x === 'object' && x !== null && !Array.isArray(x);
+}
+
+function isCell(x: unknown): x is KgtmCell {
+  if (x === null) return true;
+  const t = typeof x;
+  if (t === 'string' || t === 'boolean') return true;
+  if (t === 'number') return Number.isFinite(x);
+  return (
+    isObj(x) &&
+    typeof x.v === 'number' &&
+    Number.isFinite(x.v) &&
+    (x.fmt === 'datetime' || x.fmt === 'duration')
+  );
+}
+
+function readColumn(x: unknown, sheet: string): KgtmColumn {
+  if (!isObj(x)) throw new KgtmFormatError(`${sheet} 시트: columns 형식이 맞지 않아요`);
+  const col: KgtmColumn = {};
+  if (x.width !== undefined) {
+    if (typeof x.width !== 'number') throw new KgtmFormatError(`${sheet} 시트: columns 형식이 맞지 않아요`);
+    col.width = x.width;
+  }
+  if (x.type !== undefined) {
+    if (x.type !== 'image') throw new KgtmFormatError(`${sheet} 시트: columns 형식이 맞지 않아요`);
+    col.type = 'image';
+  }
+  if (x.imageDir !== undefined) {
+    if (typeof x.imageDir !== 'string') throw new KgtmFormatError(`${sheet} 시트: columns 형식이 맞지 않아요`);
+    col.imageDir = x.imageDir;
+  }
+  return col;
+}
+
+function readSheet(x: unknown, index: number): KgtmSheet {
+  if (!isObj(x) || typeof x.name !== 'string') {
+    throw new KgtmFormatError(`${index + 1}번째 시트: 이름 형식이 맞지 않아요`);
+  }
+  const name = x.name;
+  const columns = x.columns === undefined ? [] : x.columns;
+  if (!Array.isArray(columns)) throw new KgtmFormatError(`${name} 시트: columns 형식이 맞지 않아요`);
+  let frozen = { ...DEFAULT_FROZEN };
+  if (x.frozen !== undefined) {
+    const f = x.frozen;
+    if (!isObj(f) || !Number.isInteger(f.rows) || !Number.isInteger(f.cols)) {
+      throw new KgtmFormatError(`${name} 시트: frozen 형식이 맞지 않아요`);
+    }
+    frozen = { rows: f.rows as number, cols: f.cols as number };
+  }
+  const rows = x.rows;
+  if (!Array.isArray(rows) || !rows.every((r) => Array.isArray(r) && r.every(isCell))) {
+    throw new KgtmFormatError(`${name} 시트: rows 형식이 맞지 않아요`);
+  }
+  return {
+    name,
+    columns: columns.map((c) => readColumn(c, name)),
+    frozen,
+    rows: rows as KgtmCell[][],
+  };
+}
+
+export function parseKgtm(text: string): KgtmDoc {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new KgtmFormatError('테이블 파일이 아니에요');
+  }
+  if (!isObj(raw) || raw.format !== 'tablemanager-table') {
+    throw new KgtmFormatError('테이블 파일이 아니에요');
+  }
+  if (raw.version !== 1) throw new KgtmFormatError('지원하지 않는 테이블 파일 버전이에요');
+  if (!Array.isArray(raw.sheets)) throw new KgtmFormatError('시트 목록 형식이 맞지 않아요');
+  return { format: 'tablemanager-table', version: 1, sheets: raw.sheets.map(readSheet) };
+}
+
+/** 한 줄 JSON: 배열은 `[a, b]`, 객체는 `{ "k": v }`. */
+function inline(x: unknown): string {
+  if (Array.isArray(x)) return `[${x.map(inline).join(', ')}]`;
+  if (isObj(x)) {
+    const parts = Object.entries(x)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${JSON.stringify(k)}: ${inline(v)}`);
+    return parts.length ? `{ ${parts.join(', ')} }` : '{}';
+  }
+  return JSON.stringify(x);
+}
+
+function column(c: KgtmColumn): string {
+  const o: KgtmColumn = {};
+  if (c.width !== undefined) o.width = c.width;
+  if (c.type !== undefined) o.type = c.type;
+  if (c.imageDir !== undefined) o.imageDir = c.imageDir;
+  return inline(o);
+}
+
+function block(lines: string[], indent: string): string {
+  return lines.length ? `[\n${lines.map((l) => `${indent}  ${l}`).join(',\n')}\n${indent}]` : '[]';
+}
+
+function sheet(s: KgtmSheet): string {
+  return [
+    '    {',
+    `      "name": ${JSON.stringify(s.name)},`,
+    `      "columns": ${block(s.columns.map(column), '      ')},`,
+    `      "frozen": ${inline({ rows: s.frozen.rows, cols: s.frozen.cols })},`,
+    `      "rows": ${block(s.rows.map(inline), '      ')}`,
+    '    }',
+  ].join('\n');
+}
+
+export function serializeKgtm(doc: KgtmDoc): string {
+  const sheets = doc.sheets.length ? `[\n${doc.sheets.map(sheet).join(',\n')}\n  ]` : '[]';
+  return `{\n  "format": "tablemanager-table",\n  "version": 1,\n  "sheets": ${sheets}\n}\n`;
+}
+
+export function isFormula(cell: KgtmCell): cell is string {
+  return typeof cell === 'string' && cell.startsWith('=');
+}
+
+export function displayText(cell: KgtmCell): string {
+  if (cell === null) return '';
+  if (typeof cell === 'string') return cell.startsWith("'") ? cell.slice(1) : cell;
+  if (typeof cell === 'boolean') return cell ? 'TRUE' : 'FALSE';
+  if (typeof cell === 'number') return String(cell);
+  return String(cell.v);
+}
+
+export function cellFromInput(text: string): KgtmCell {
+  if (text === '') return null;
+  if (text.startsWith('=')) return text;
+  if (text.startsWith("'")) return `'${text}`;
+  const upper = text.toUpperCase();
+  if (upper === 'TRUE') return true;
+  if (upper === 'FALSE') return false;
+  if (text.trim() !== '') {
+    const n = Number(text);
+    if (Number.isFinite(n)) return n;
+  }
+  return text;
+}
