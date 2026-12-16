@@ -1,0 +1,59 @@
+import { useEffect, useRef } from 'react';
+import type { TableModel } from '../../editor/model';
+import FormulaBar from './FormulaBar';
+import Grid, { useModelRevision, type Selection } from './Grid';
+import SheetTabs from './SheetTabs';
+import StatusBar, { useNotice } from './StatusBar';
+import './grid.css';
+
+export interface TableEditorProps {
+  model: TableModel;
+  /** 보고 있는 시트. 없어진 시트면 가까운 시트를 대신 보이고 onSheet로 알린다. */
+  sheet: number;
+  selection: Selection;
+  onSheet: (id: number) => void;
+  onSelect: (sel: Selection) => void;
+  /** 값이 바뀔 때마다 찾기 창을 연다. */
+  findRequest: number;
+}
+
+/** 테이블 하나의 편집 화면: 수식줄, 그리드, 시트 탭과 상태줄. */
+export default function TableEditor({ model, sheet, selection, onSheet, onSelect, findRequest }: TableEditorProps) {
+  useModelRevision(model);
+  const [notice, showNotice] = useNotice();
+  const wrap = useRef<HTMLDivElement>(null);
+  // 보던 시트가 몇 번째였는지. 되돌리기로 그 시트가 없어지면 그 자리(없으면 끝)의 시트를 보인다.
+  const lastIndex = useRef(0);
+  const sheets = model.sheets;
+  const index = sheets.findIndex((s) => s.id === sheet);
+  const active = index >= 0 ? sheet : sheets[Math.min(lastIndex.current, sheets.length - 1)].id;
+
+  useEffect(() => {
+    const i = sheets.findIndex((s) => s.id === active);
+    if (i >= 0) lastIndex.current = i;
+    if (active !== sheet) onSheet(active);
+  });
+
+  const goTo = (row: number, col: number) => {
+    onSelect({ row, col, row2: row, col2: col });
+    wrap.current?.querySelector<HTMLInputElement>('.grid-editor')?.focus({ preventScroll: true });
+  };
+
+  return (
+    <div className="table-editor" ref={wrap}>
+      <FormulaBar model={model} sheet={active} selection={selection} />
+      <Grid
+        model={model}
+        sheet={active}
+        selection={selection}
+        onSelect={onSelect}
+        onNotice={showNotice}
+        findRequest={findRequest}
+      />
+      <div className="sheet-bar">
+        <SheetTabs model={model} sheet={active} onSheet={onSheet} onNotice={showNotice} />
+        <StatusBar model={model} sheet={active} onGoTo={goTo} notice={notice} />
+      </div>
+    </div>
+  );
+}

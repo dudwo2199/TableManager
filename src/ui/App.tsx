@@ -10,22 +10,25 @@ import {
 import {
   openFolder as realOpenFolder,
   projectExportFs as realProjectExportFs,
+  readTable as realReadTable,
+  tableExists as realTableExists,
+  writeSettings as realWriteSettings,
+  writeTable as realWriteTable,
   type OpenedFolder,
   type ProjectFolder,
 } from '../platform/project';
-import { copyDirError } from '../project/settings';
-import ExportPanel, { type AssetsState, type ExportTarget, type RunOutcome } from './ExportPanel';
-import ImportDialog, { defaultImportDeps, type ImportDeps } from './ImportDialog';
+import type { Progress } from '../export/runner';
+import type { AssetsState } from './ExportPanel';
+import ImportDialog, { defaultImportDeps } from './ImportDialog';
+import Shell, { type ShellDeps } from './Shell';
 
-export interface AppDeps {
+export interface AppDeps extends ShellDeps {
   fsAccessSupported: typeof realSupported;
   pickDirectory(): Promise<FileSystemDirectoryHandle>;
   loadHandle(key: HandleKey): Promise<FileSystemDirectoryHandle | null>;
   saveHandle(key: HandleKey, h: FileSystemDirectoryHandle | null): Promise<void>;
   permissionOf: typeof realPermissionOf;
   requestPermission: typeof realRequest;
-  openFolder: typeof realOpenFolder;
-  importDeps: ImportDeps;
   projectExportFs: typeof realProjectExportFs;
   exportAll: typeof realExportAll;
 }
@@ -44,6 +47,10 @@ const defaultDeps: AppDeps = {
   requestPermission: realRequest,
   openFolder: realOpenFolder,
   importDeps: defaultImportDeps,
+  readTable: realReadTable,
+  writeTable: realWriteTable,
+  writeSettings: realWriteSettings,
+  tableExists: realTableExists,
   projectExportFs: realProjectExportFs,
   exportAll: realExportAll,
 };
@@ -53,22 +60,10 @@ type View =
   | { kind: 'unsupported' }
   | { kind: 'pick'; error: string }
   | { kind: 'regrant'; handle: FileSystemDirectoryHandle; error: string }
-  | { kind: 'folder'; folder: OpenedFolder; importing: boolean; revision: number };
+  | { kind: 'folder'; folder: OpenedFolder; revision: number };
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-function exportTarget(p: ProjectFolder): ExportTarget {
-  const error = copyDirError(p.settings);
-  const dir = p.settings.unity.copyDir;
-  return {
-    rootName: p.root.name,
-    exportDir: p.settings.exportDir,
-    tables: p.settings.tables,
-    copyDir: error === null && dir !== '' ? dir : null,
-    copyDirError: error,
-  };
 }
 
 function isAbort(e: unknown): boolean {
@@ -79,7 +74,6 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [assetsHandle, setAssetsHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [assetsGranted, setAssetsGranted] = useState(false);
-  const [running, setRunning] = useState(false);
 
   // 실패해도 작업 폴더 화면에는 영향이 없다: 에셋 폴더만 고르지 않은 상태로 남는다.
   const loadAssets = useCallback(async () => {
@@ -102,7 +96,6 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
         setView((v) => ({
           kind: 'folder',
           folder,
-          importing: false,
           revision: (v.kind === 'folder' ? v.revision : 0) + 1,
         }));
       } catch (e) {
@@ -176,10 +169,8 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
     }
   }
 
-  async function run(names: string[], onProgress: Parameters<typeof deps.exportAll>[2]): Promise<RunOutcome> {
-    if (view.kind !== 'folder' || view.folder.kind !== 'project') return { results: [] };
-    const fs = deps.projectExportFs(view.folder, assetsGranted ? assetsHandle : null);
-    return { results: await deps.exportAll(names, fs, onProgress) };
+  function exportTables(folder: ProjectFolder, names: string[], onProgress: (p: Progress) => void) {
+    return deps.exportAll(names, deps.projectExportFs(folder, assetsGranted ? assetsHandle : null), onProgress);
   }
 
   const assets: AssetsState = {
@@ -191,12 +182,28 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
       ? `고른 폴더(${assetsHandle.name})가 Assets가 아니에요. Unity 프로젝트의 Assets 폴더를 다시 골라 주세요.`
       : '';
 
+  if (view.kind === 'folder' && view.folder.kind === 'project') {
+    return (
+      <Shell
+        key={view.revision}
+        folder={view.folder}
+        deps={deps}
+        assets={assets}
+        assetsWarning={assetsWarning}
+        onPickAssets={() => void pickAssets()}
+        onRegrantAssets={() => void regrantAssets()}
+        onExport={exportTables}
+        onChangeWorkspace={() => void pickWorkspace()}
+      />
+    );
+  }
+
   return (
     <div className="app">
       <header className="app-head">
         <h1>TableManager</h1>
         {view.kind === 'folder' && (
-          <button type="button" className="btn" disabled={running} onClick={() => void pickWorkspace()}>
+          <button type="button" className="btn" onClick={() => void pickWorkspace()}>
             작업 폴더 바꾸기
           </button>
         )}
@@ -221,43 +228,6 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
           </div>
         )}
         {view.kind === 'folder' && view.folder.kind === 'legacy' && (
-          <ImportDialog
-            key={view.revision}
-            folder={view.folder}
-            deps={deps.importDeps}
-            onDone={() => void open(view.folder.root)}
-          />
-        )}
-        {view.kind === 'folder' && view.folder.kind === 'project' && !view.importing && (
-          <>
-            <div className="project-head">
-              <div>
-                <h2 className="panel-title">{view.folder.root.name}</h2>
-                <p className="note">{`테이블 ${view.folder.settings.tables.length}개`}</p>
-                {view.folder.settingsError !== null && <p className="error-text">{view.folder.settingsError}</p>}
-              </div>
-              <button
-                type="button"
-                className="btn"
-                disabled={running}
-                onClick={() => setView({ ...view, importing: true })}
-              >
-                엑셀에서 가져오기
-              </button>
-            </div>
-            <ExportPanel
-              key={view.revision}
-              workspace={exportTarget(view.folder)}
-              assets={assets}
-              assetsWarning={assetsWarning}
-              onRunningChange={setRunning}
-              onPickAssets={() => void pickAssets()}
-              onRegrantAssets={() => void regrantAssets()}
-              onRun={run}
-            />
-          </>
-        )}
-        {view.kind === 'folder' && view.folder.kind === 'project' && view.importing && (
           <ImportDialog
             key={view.revision}
             folder={view.folder}

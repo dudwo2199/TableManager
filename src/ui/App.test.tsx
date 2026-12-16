@@ -61,6 +61,10 @@ function makeDeps(o: Opts = {}) {
     }),
     openFolder: vi.fn(async (): Promise<OpenedFolder> => folder),
     importDeps: {} as ImportDeps,
+    readTable: vi.fn(async () => null),
+    writeTable: vi.fn(async () => {}),
+    writeSettings: vi.fn(async () => {}),
+    tableExists: vi.fn(async () => false),
     projectExportFs: vi.fn((_p: ProjectFolder, assets: FileSystemDirectoryHandle | null) => ({
       dataDirName: 'Data',
       readTable: async () => null,
@@ -70,6 +74,15 @@ function makeDeps(o: Opts = {}) {
     exportAll: vi.fn(async (names: string[], _fs?: unknown, _onProgress?: (p: Progress) => void) => o.results ?? names.map((n) => okResult(n))),
   };
   return deps as typeof deps & AppDeps;
+}
+
+/** 편집 화면의 테이블 목록 단추. */
+const tableButton = (name: string) => screen.findByRole('button', { name: new RegExp(`^${name}`) });
+
+/** 머리띠의 [내보내기]로 내보내기 창을 띄운다. 창이 떠 있는 동안 뒤 화면은 가려진다. */
+async function openExport(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: '내보내기' }));
+  return screen.getByRole('dialog', { name: 'JSON 내보내기' });
 }
 
 describe('App', () => {
@@ -84,7 +97,7 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App deps={deps} />);
     await user.click(await screen.findByRole('button', { name: '작업 폴더 고르기' }));
-    expect(await screen.findByRole('checkbox', { name: 'PL_CHARACTER' })).toBeTruthy();
+    expect(await tableButton('PL_CHARACTER')).toBeTruthy();
     expect(deps.pickDirectory).toHaveBeenCalled();
     expect(deps.saveHandle).toHaveBeenCalledWith('workspace', WS_HANDLE);
   });
@@ -92,7 +105,7 @@ describe('App', () => {
   it('권한이 granted면 바로 목록이 뜬다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
     render(<App deps={deps} />);
-    expect(await screen.findByRole('checkbox', { name: 'PL_STAGE' })).toBeTruthy();
+    expect(await tableButton('PL_STAGE')).toBeTruthy();
     expect(deps.requestPermission).not.toHaveBeenCalled();
   });
 
@@ -106,12 +119,12 @@ describe('App', () => {
     const btn = await screen.findByRole('button', { name: '권한 다시 허락' });
     expect(deps.openFolder).not.toHaveBeenCalled();
     await user.click(btn);
-    expect(await screen.findByRole('checkbox', { name: 'PL_CHARACTER' })).toBeTruthy();
+    expect(await tableButton('PL_CHARACTER')).toBeTruthy();
     expect(deps.requestPermission).toHaveBeenCalledWith(WS_HANDLE);
   });
 
 
-  it('project 폴더는 폴더 이름과 테이블 수, 가져오기 버튼을 보인다', async () => {
+  it('project 폴더는 폴더 이름과 테이블 목록, 가져오기 버튼을 보인다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
     deps.openFolder.mockResolvedValueOnce({
       kind: 'project',
@@ -121,7 +134,8 @@ describe('App', () => {
     });
     render(<App deps={deps} />);
     expect(await screen.findByText('GameData')).toBeTruthy();
-    expect(screen.getByText('테이블 3개')).toBeTruthy();
+    const list = screen.getByRole('list', { name: '테이블' });
+    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual(['A', 'B', 'C']);
     expect(screen.getByRole('button', { name: '엑셀에서 가져오기' })).toBeTruthy();
   });
 });
@@ -134,6 +148,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     });
     const user = userEvent.setup();
     render(<App deps={deps} />);
+    await openExport(user);
     const btn = await screen.findByRole('button', { name: 'Unity 에셋 폴더 권한 다시 허락' });
     await user.click(btn);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Unity 에셋 폴더 권한 다시 허락' })).toBeNull());
@@ -143,6 +158,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
   it('테이블은 처음에 모두 선택되고 전체 선택이 전체를 켜고 끈다', async () => {
     const user = userEvent.setup();
     render(<App deps={makeDeps({ saved: { workspace: WS_HANDLE } })} />);
+    await openExport(user);
     const all = (await screen.findByRole('checkbox', { name: '전체 선택' })) as HTMLInputElement;
     const a = screen.getByRole('checkbox', { name: 'PL_CHARACTER' }) as HTMLInputElement;
     const b = screen.getByRole('checkbox', { name: 'PL_STAGE' }) as HTMLInputElement;
@@ -159,6 +175,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
     const user = userEvent.setup();
     render(<App deps={deps} />);
+    await openExport(user);
     await user.click(await screen.findByRole('checkbox', { name: '전체 선택' }));
     await user.click(screen.getByRole('button', { name: '내보내기' }));
     expect(screen.getByText('내보낼 테이블을 고르세요.')).toBeTruthy();
@@ -175,7 +192,8 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     });
     const user = userEvent.setup();
     render(<App deps={deps} />);
-    await user.click(await screen.findByRole('button', { name: '내보내기' }));
+    await openExport(user);
+    await user.click(screen.getByRole('button', { name: '내보내기' }));
     expect(await screen.findByText('성공 1')).toBeTruthy();
     expect(screen.getByText('실패 1')).toBeTruthy();
     expect(screen.getByText('PL_STAGE — B7: 수식 오류 (#REF!)')).toBeTruthy();
@@ -195,7 +213,8 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     });
     const user = userEvent.setup();
     render(<App deps={deps} />);
-    await user.click(await screen.findByRole('button', { name: '내보내기' }));
+    await openExport(user);
+    await user.click(screen.getByRole('button', { name: '내보내기' }));
     expect(await screen.findByText(/복사 실패: TableDataJ/)).toBeTruthy();
     expect(screen.getAllByText(/Unity 폴더에도 복사했어요\./)).toHaveLength(1);
   });
@@ -204,6 +223,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder: project({ copyDir: '' }) });
     const user = userEvent.setup();
     render(<App deps={deps} />);
+    await openExport(user);
     expect(await screen.findByText('tablemanager.json에 Unity 복사 위치(unity.copyDir)가 없어요. 복사는 건너뛰어요.')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: '내보내기' }));
     await screen.findByText('성공 2');
@@ -215,6 +235,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     deps.pickDirectory.mockResolvedValueOnce(ASSETS_HANDLE);
     const user = userEvent.setup();
     render(<App deps={deps} />);
+    await openExport(user);
     expect(await screen.findByText('Assets/0_Common/TableDataJ')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Unity 에셋 폴더 고르기' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Unity 에셋 폴더 고르기' })).toBeNull());
@@ -232,18 +253,20 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
     const user = userEvent.setup();
     render(<App deps={deps} />);
-    await screen.findByRole('checkbox', { name: 'PL_STAGE' });
+    await tableButton('PL_STAGE');
     deps.openFolder.mockResolvedValueOnce(project({ tables: ['NEW_TABLE'] }));
-    await user.click(screen.getByRole('button', { name: '작업 폴더 바꾸기' }));
-    expect(await screen.findByRole('checkbox', { name: 'NEW_TABLE' })).toBeTruthy();
-    expect(within(document.body).queryByRole('checkbox', { name: 'PL_STAGE' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '파일' }));
+    await user.click(screen.getByRole('menuitem', { name: '작업 폴더 바꾸기' }));
+    expect(await tableButton('NEW_TABLE')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^PL_STAGE/ })).toBeNull();
   });
 
   it('copyDir은 있는데 에셋 폴더가 준비되지 않았으면 복사하지 않았다고 알린다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
     const user = userEvent.setup();
     render(<App deps={deps} />);
-    await user.click(await screen.findByRole('button', { name: '내보내기' }));
+    await openExport(user);
+    await user.click(screen.getByRole('button', { name: '내보내기' }));
     await screen.findByText('성공 2');
     expect(screen.getAllByText(/Unity 폴더에는 복사하지 않았어요\(에셋 폴더 권한 필요\)\./)).toHaveLength(2);
     expect(screen.queryByText(/Unity 폴더에도 복사했어요/)).toBeNull();
@@ -261,7 +284,8 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     });
     const user = userEvent.setup();
     render(<App deps={deps} />);
-    await user.click(await screen.findByRole('button', { name: '내보내기' }));
+    await openExport(user);
+    await user.click(screen.getByRole('button', { name: '내보내기' }));
     expect(await screen.findByText(/Unity 폴더에는 복사하지 않았어요/)).toBeTruthy();
     release();
     await screen.findByText('성공 2');
@@ -271,7 +295,8 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder: project({ copyDir: '' }) });
     const user = userEvent.setup();
     render(<App deps={deps} />);
-    await user.click(await screen.findByRole('button', { name: '내보내기' }));
+    await openExport(user);
+    await user.click(screen.getByRole('button', { name: '내보내기' }));
     await screen.findByText('성공 2');
     expect(screen.queryByText(/복사하지 않았어요/)).toBeNull();
     expect(screen.queryByText(/복사했어요/)).toBeNull();
@@ -282,6 +307,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     deps.pickDirectory.mockResolvedValueOnce(handle('Other'));
     const user = userEvent.setup();
     render(<App deps={deps} />);
+    await openExport(user);
     await user.click(await screen.findByRole('button', { name: 'Unity 에셋 폴더 고르기' }));
     expect(
       await screen.findByText('고른 폴더(Other)가 Assets가 아니에요. Unity 프로젝트의 Assets 폴더를 다시 골라 주세요.'),
@@ -295,6 +321,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     deps.pickDirectory.mockResolvedValueOnce(handle('TableDataJ')).mockResolvedValueOnce(handle('Assets'));
     const user = userEvent.setup();
     render(<App deps={deps} />);
+    await openExport(user);
     await user.click(await screen.findByRole('button', { name: 'Unity 에셋 폴더 고르기' }));
     await screen.findByText(/고른 폴더\(TableDataJ\)가 Assets가 아니에요/);
     await user.click(screen.getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' }));
@@ -306,6 +333,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     const perms = new Map<FileSystemDirectoryHandle, Permission>([[ASSETS_HANDLE, 'prompt']]);
     const deps = makeDeps({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE }, perms });
     render(<App deps={deps} />);
+    await openExport(userEvent.setup());
     expect(await screen.findByRole('button', { name: 'Unity 에셋 폴더 권한 다시 허락' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' })).toBeTruthy();
   });
@@ -313,11 +341,11 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
   it('이름이 Assets인 폴더에는 경고가 없다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE } });
     render(<App deps={deps} />);
-    await screen.findByRole('button', { name: '내보내기' });
+    await openExport(userEvent.setup());
     expect(screen.queryByText(/Assets가 아니에요/)).toBeNull();
   });
 
-  it('내보내는 동안에는 작업 폴더 바꾸기가 비활성이다', async () => {
+  it('내보내는 동안에는 내보내기 창을 닫을 수 없다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -327,21 +355,27 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     });
     const user = userEvent.setup();
     render(<App deps={deps} />);
-    const change = await screen.findByRole('button', { name: '작업 폴더 바꾸기' });
-    expect((change as HTMLButtonElement).disabled).toBe(false);
+    await openExport(user);
+    const close = screen.getByRole('button', { name: '닫기' }) as HTMLButtonElement;
+    expect(close.disabled).toBe(false);
     await user.click(screen.getByRole('button', { name: '내보내기' }));
-    await waitFor(() => expect((change as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(close.disabled).toBe(true));
     release();
     await screen.findByText('성공 2');
-    expect((change as HTMLButtonElement).disabled).toBe(false);
+    expect(close.disabled).toBe(false);
+    await user.click(close);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('저장 위치에 작업 폴더 이름을 쓴다', async () => {
+    const user = userEvent.setup();
     render(<App deps={makeDeps({ saved: { workspace: WS_HANDLE } })} />);
+    await openExport(user);
     expect(await screen.findByText('GameData/Export')).toBeTruthy();
     cleanup();
     const other = handle('MyData');
     render(<App deps={makeDeps({ saved: { workspace: other }, folder: project({ root: other }) })} />);
+    await openExport(user);
     expect(await screen.findByText('MyData/Export')).toBeTruthy();
   });
 
@@ -350,21 +384,24 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     const msg = copyDirError(folder.settings)!;
     const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder });
     render(<App deps={deps} />);
+    await openExport(userEvent.setup());
     expect(await screen.findByText(msg)).toBeTruthy();
   });
 
   it('에셋 핸들을 읽다 실패해도 작업 폴더 화면은 그대로 열린다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE }, assetsLoadFails: true });
     render(<App deps={deps} />);
-    expect(await screen.findByRole('checkbox', { name: 'PL_STAGE' })).toBeTruthy();
+    expect(await tableButton('PL_STAGE')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '작업 폴더 고르기' })).toBeNull();
+    await openExport(userEvent.setup());
     expect(screen.getByRole('button', { name: 'Unity 에셋 폴더 고르기' })).toBeTruthy();
   });
 
   it('에셋 핸들을 다 읽은 뒤에 화면이 열려 고르기 버튼이 깜빡이지 않는다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE } });
     render(<App deps={deps} />);
-    await screen.findByRole('checkbox', { name: 'PL_STAGE' });
+    await openExport(userEvent.setup());
+    expect(screen.getByRole('checkbox', { name: 'PL_STAGE' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Unity 에셋 폴더 고르기' })).toBeNull();
   });
 });

@@ -50,7 +50,9 @@ export default function FormulaBar({ model, sheet, selection }: FormulaBarProps)
         onChange={(e) => setDraft({ sheet, row, col, text: e.target.value })}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Enter') {
+          // 저장(Ctrl+S)은 화면이 맡는다. 그 전에 고친 값을 확정한다.
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') commit();
+          else if (e.key === 'Enter') {
             e.preventDefault();
             commit();
           } else if (e.key === 'Escape') {

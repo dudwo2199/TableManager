@@ -31,13 +31,23 @@ interface Props {
   assets: AssetsState;
   /** 고른 에셋 폴더에 대한 경고. 없으면 빈 문자열. */
   assetsWarning: string;
-  onRunningChange(running: boolean): void;
   onPickAssets(): void;
   onRegrantAssets(): void;
   onRun(names: string[], onProgress: (p: Progress) => void): Promise<RunOutcome>;
+  /** 창 닫기(내보내는 동안에는 닫지 않는다). */
+  onClose(): void;
 }
 
-export default function ExportPanel({ workspace, assets, assetsWarning, onRunningChange, onPickAssets, onRegrantAssets, onRun }: Props) {
+/** 내보내기 창(시안 Export.dc.html). */
+export default function ExportPanel({
+  workspace,
+  assets,
+  assetsWarning,
+  onPickAssets,
+  onRegrantAssets,
+  onRun,
+  onClose,
+}: Props) {
   const tables = workspace.tables;
   const [selected, setSelected] = useState<Set<string>>(() => new Set(tables));
   const [running, setRunning] = useState(false);
@@ -74,7 +84,6 @@ export default function ExportPanel({ workspace, assets, assetsWarning, onRunnin
     setDoneCount(0);
     setCopyState(workspace.copyDir === null ? 'not-configured' : assets.ready ? 'done' : 'skipped-no-assets');
     setRunning(true);
-    onRunningChange(true);
     try {
       const outcome = await onRun(names, (p) => {
         if (p.type === 'done') {
@@ -88,7 +97,6 @@ export default function ExportPanel({ workspace, assets, assetsWarning, onRunnin
       setMessage(e instanceof Error ? e.message : String(e));
     } finally {
       setRunning(false);
-      onRunningChange(false);
     }
   }
 
@@ -97,7 +105,23 @@ export default function ExportPanel({ workspace, assets, assetsWarning, onRunnin
   const copyDir = workspace.copyDir;
 
   return (
-    <div className="panel">
+    <section
+      className="panel modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="export-title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !running) onClose();
+      }}
+    >
+      <header className="dialog-head">
+        <h2 id="export-title">JSON 내보내기</h2>
+        <button type="button" className="icon-btn" aria-label="닫기" disabled={running} onClick={onClose}>
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6">
+            <path d="M2 2l10 10M12 2L2 12" />
+          </svg>
+        </button>
+      </header>
       <div className="panel-body">
         <div className="col-left">
           <fieldset className="tables">
@@ -196,7 +220,7 @@ export default function ExportPanel({ workspace, assets, assetsWarning, onRunnin
           내보내기
         </button>
       </footer>
-    </div>
+    </section>
   );
 }
 

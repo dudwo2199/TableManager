@@ -102,6 +102,8 @@ export interface GridProps {
   onNotice?: (text: string) => void;
   /** 보이는 영역 크기(px). 없으면 스크롤 영역을 잰다(테스트·고정 크기용). */
   viewport?: { width: number; height: number };
+  /** 값이 바뀔 때마다 찾기 창을 연다(메뉴의 [찾기]). */
+  findRequest?: number;
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -207,7 +209,7 @@ const GridRow = memo(function GridRow({ r, ctx, selFrom, selTo, activeCol }: Row
   );
 });
 
-export default function Grid({ model, sheet, selection, onSelect, onEdit, onNotice, viewport }: GridProps) {
+export default function Grid({ model, sheet, selection, onSelect, onEdit, onNotice, viewport, findRequest }: GridProps) {
   const rev = useModelRevision(model);
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLInputElement>(null);
@@ -223,6 +225,8 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, onNoti
   const composing = useRef(false);
   const dragging = useRef(false);
   const reveal = useRef<'active' | 'end' | null>(null);
+  // 그리드가 마지막으로 알린(또는 받은) 선택. 다른 선택이 들어오면 밖에서 옮긴 것이라 활성 셀이 보이게 한다.
+  const known = useRef(selection);
   // 마지막으로 복사한 것(클립보드에 넣은 글자와 모델의 복사 기록). 붙일 글자가 같으면 툴 안에서 복사한 것으로 본다.
   const copied = useRef<{ text: string; clip: CopiedCells; cut: boolean; sheet: number } | null>(null);
   // 행 번호·열 머리 오른쪽 클릭 메뉴, 열 설정 창, 열 머리 경계를 끄는 중인 너비.
@@ -312,9 +316,12 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, onNoti
   const cMax = Math.max(selection.col, selection.col2);
 
   // 키보드로 옮긴 셀이 보이게 스크롤한다.
+  // 밖에서 바꾼 선택(상태줄의 오류로 가기 등)도 보이게 한다.
   useLayoutEffect(() => {
-    const which = reveal.current;
+    let which = reveal.current;
     reveal.current = null;
+    if (which === null && selection !== known.current) which = 'active';
+    known.current = selection;
     const el = scrollRef.current;
     if (!which || !el) return;
     const r = which === 'active' ? selection.row : selection.row2;
@@ -349,6 +356,7 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, onNoti
 
   const select = (sel: Selection, show: 'active' | 'end' | null) => {
     reveal.current = show;
+    known.current = sel;
     onSelect(sel);
   };
 
@@ -529,6 +537,16 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, onNoti
     }
   };
 
+  // 메뉴의 [찾기]: 값이 바뀔 때만 연다(처음 값은 무시).
+  const findAsked = useRef(findRequest);
+  useEffect(() => {
+    if (findRequest === findAsked.current) return;
+    findAsked.current = findRequest;
+    commit();
+    openFind();
+    // findRequest가 바뀔 때만 돈다.
+  }, [findRequest]);
+
   const closeFind = () => {
     setFindQuery(null);
     focusEditor();
@@ -565,6 +583,11 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, onNoti
     if (e.nativeEvent.isComposing) return;
     const arrow = ARROWS[e.key];
     const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+    // 저장(Ctrl+S)은 화면이 맡는다. 그 전에 입력 중인 값을 확정해 저장에 들어가게 한다.
+    if (ctrl && e.key.toLowerCase() === 's') {
+      commit();
+      return;
+    }
     if (ctrl && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       commit();

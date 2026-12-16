@@ -9,12 +9,14 @@ export interface SheetTabsProps {
   /** 지금 보는 시트. */
   sheet: number;
   onSheet: (id: number) => void;
+  /** 다른 곳을 눌러 이름 바꾸기를 닫았는데 이름이 안 될 때 그 까닭(상태줄에 띄운다). */
+  onNotice?: (text: string) => void;
 }
 
 const isSkipped = (name: string) => name.trim().toLowerCase() === 'def';
 
 /** 시트 탭: 클릭 전환, `+` 추가, 더블클릭·오른쪽 클릭 메뉴로 이름 바꾸기·삭제·순서 바꾸기. */
-export default function SheetTabs({ model, sheet, onSheet }: SheetTabsProps) {
+export default function SheetTabs({ model, sheet, onSheet, onNotice }: SheetTabsProps) {
   useModelRevision(model);
   const sheets = model.sheets;
   const [renaming, setRenaming] = useState<{ id: number; text: string; error: string } | null>(null);
@@ -85,9 +87,12 @@ export default function SheetTabs({ model, sheet, onSheet }: SheetTabsProps) {
                     setRenaming(null);
                   }
                 }}
-                // 다른 곳을 누르면 이름이 되면 바꾸고, 안 되면 그대로 두고 닫는다.
+                // 다른 곳을 누르면 이름이 되면 바꾸고, 안 되면 그대로 두고 닫으며 까닭을 알린다.
                 onBlur={() => {
-                  if (!closing.current) model.renameSheet(renaming.id, renaming.text);
+                  if (!closing.current) {
+                    const err = model.renameSheet(renaming.id, renaming.text);
+                    if (err) onNotice?.(`시트 이름을 바꾸지 않았어요: ${err}`);
+                  }
                   closing.current = false;
                   setRenaming(null);
                 }}

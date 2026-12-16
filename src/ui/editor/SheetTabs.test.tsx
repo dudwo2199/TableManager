@@ -18,12 +18,21 @@ const docOf = (...names: string[]): KgtmDoc => ({
   sheets: names.map(sheetOf),
 });
 
-function Harness({ model, onSheet }: { model: TableModel; onSheet?: (id: number) => void }) {
+function Harness({
+  model,
+  onSheet,
+  onNotice,
+}: {
+  model: TableModel;
+  onSheet?: (id: number) => void;
+  onNotice?: (text: string) => void;
+}) {
   const [sheet, setSheet] = useState(model.sheets[0].id);
   return (
     <SheetTabs
       model={model}
       sheet={sheet}
+      onNotice={onNotice}
       onSheet={(id) => {
         setSheet(id);
         onSheet?.(id);
@@ -35,8 +44,9 @@ function Harness({ model, onSheet }: { model: TableModel; onSheet?: (id: number)
 function setup(...names: string[]) {
   const model = TableModel.open(docOf(...names));
   const onSheet = vi.fn();
-  render(<Harness model={model} onSheet={onSheet} />);
-  return { model, onSheet, user: userEvent.setup() };
+  const onNotice = vi.fn();
+  render(<Harness model={model} onSheet={onSheet} onNotice={onNotice} />);
+  return { model, onSheet, onNotice, user: userEvent.setup() };
 }
 
 const names = (model: TableModel) => model.sheets.map((s) => s.name);
@@ -87,6 +97,29 @@ describe('SheetTabs', () => {
     expect(screen.getByLabelText('시트 이름')).toBeTruthy();
     await user.type(screen.getByLabelText('시트 이름'), 'c{Enter}');
     expect(names(model)).toEqual(['bc', 'B']);
+  });
+
+  it('다른 곳을 눌러 닫을 때 이름이 안 되면 그대로 두고 그 까닭을 알린다', async () => {
+    const { user, model, onNotice } = setup('A', 'B');
+    await user.dblClick(tab('A'));
+    const input = screen.getByLabelText('시트 이름');
+    await user.clear(input);
+    await user.type(input, 'b');
+    await user.click(tab('B'));
+    expect(names(model)).toEqual(['A', 'B']);
+    expect(screen.queryByLabelText('시트 이름')).toBeNull();
+    expect(onNotice).toHaveBeenCalledWith('시트 이름을 바꾸지 않았어요: 같은 이름의 시트가 이미 있어요.');
+  });
+
+  it('다른 곳을 눌러 닫을 때 이름이 되면 바꾸고 알리지 않는다', async () => {
+    const { user, model, onNotice } = setup('A', 'B');
+    await user.dblClick(tab('A'));
+    const input = screen.getByLabelText('시트 이름');
+    await user.clear(input);
+    await user.type(input, 'C');
+    await user.click(tab('B'));
+    expect(names(model)).toEqual(['C', 'B']);
+    expect(onNotice).not.toHaveBeenCalled();
   });
 
   it('Esc는 이름 바꾸기를 취소한다', async () => {

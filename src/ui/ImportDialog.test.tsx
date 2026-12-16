@@ -59,7 +59,7 @@ describe('ImportDialog', () => {
     expect(written.tables).toEqual(['PL_A', 'PL_B']);
     expect(written.unity.copyDir).toBe('0_Common/TableDataJ');
     await user.click(screen.getByRole('button', { name: '확인' }));
-    expect(onDone).toHaveBeenCalledWith(written);
+    expect(onDone).toHaveBeenCalledWith(written, ['PL_A', 'PL_B']);
   });
 
   it('xlsx가 없는 테이블은 실패로 남고 settings.tables에는 성공한 것만 들어간다', async () => {

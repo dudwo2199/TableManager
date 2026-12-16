@@ -65,7 +65,8 @@ export const defaultImportDeps: ImportDeps = {
 interface Props {
   folder: OpenedFolder;
   deps: ImportDeps;
-  onDone(settings: ProjectSettings): void;
+  /** [확인]·[닫기]를 누르면 불린다. imported는 .kgtm을 쓴 테이블 이름(닫기는 빈 배열). */
+  onDone(settings: ProjectSettings, imported: string[]): void;
 }
 
 interface Item {
@@ -85,7 +86,7 @@ const BAD_NAME = /[/\\:*?"<>|]/;
 const REPORT_ROWS = 50;
 
 /** 테이블 이름이 파일 이름으로 쓸 수 있는지. 문제가 없으면 null. */
-function nameError(name: string): string | null {
+export function nameError(name: string): string | null {
   if (name.trim() === '') return '테이블 이름이 비어 있어요';
   if (BAD_NAME.test(name)) return '테이블 이름에 쓸 수 없는 글자가 있어요 ( / \\ : * ? " < > | )';
   return null;
@@ -156,6 +157,7 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
   const [results, setResults] = useState<TableResult[]>([]);
   const [total, setTotal] = useState(0);
   const [final, setFinal] = useState<ProjectSettings | null>(null);
+  const [imported, setImported] = useState<string[]>([]);
 
   // legacy 폴더는 새 설정(Data/Export, 1단계 복사 위치)으로 만들어질 대상 폴더로 본다.
   const target: ProjectFolder =
@@ -239,6 +241,7 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
           ? settingsFromLegacy(okNames, folder.copyDir)
           : { ...folder.settings, tables: [...folder.settings.tables, ...okNames.filter((n) => !folder.settings.tables.includes(n))] };
       setFinal(settings);
+      setImported(okNames);
       if (folder.kind === 'project' && folder.settingsError !== null) {
         // 읽지 못한 tablemanager.json을 기본값으로 덮어쓰면 사용자 설정이 사라진다.
         setError('tablemanager.json 형식이 맞지 않아 목록을 갱신하지 못했어요. .kgtm 파일은 저장했어요. 파일을 고친 뒤 폴더를 다시 열어 주세요.');
@@ -317,13 +320,13 @@ export default function ImportDialog({ folder, deps, onDone }: Props) {
       </div>
       <div className="panel-foot">
         {finished ? (
-          <button type="button" className="btn-primary" onClick={() => onDone(final ?? base)}>
+          <button type="button" className="btn-primary" onClick={() => onDone(final ?? base, imported)}>
             확인
           </button>
         ) : (
           <>
             {!legacy && (
-              <button type="button" className="btn" disabled={running} onClick={() => onDone(base)}>
+              <button type="button" className="btn" disabled={running} onClick={() => onDone(base, [])}>
                 닫기
               </button>
             )}
