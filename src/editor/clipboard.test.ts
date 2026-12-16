@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { serializeKgtm } from '../kgtm/format';
 import type { KgtmCell, KgtmDoc } from '../kgtm/types';
-import { fromTsv, toTsv } from './clipboard';
+import { clipboardText, fromTsv, toTsv } from './clipboard';
 import { TableModel } from './model';
 
 function docOf(...sheets: { name: string; rows: KgtmCell[][] }[]): KgtmDoc {
@@ -249,5 +249,112 @@ describe('TableModel 복사·붙여넣기', () => {
     const s = m.sheets[0].id;
     expect(m.pasteValues(s, at(1, 1, 2, 2), [['7']])).toEqual(at(1, 1, 2, 2));
     expect([m.input(s, 1, 1), m.input(s, 1, 2), m.input(s, 2, 1), m.input(s, 2, 2)]).toEqual([7, 7, 7, 7]);
+  });
+
+  it('붙이기·옮기기도 redo로 다시 된다', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [[1, '=A1*2']] }));
+    const s = m.sheets[0].id;
+    m.pasteInternal(m.copyRange(s, at(1, 1, 1, 2)), s, at(2, 1));
+    const pasted = serializeKgtm(m.toDoc());
+    m.undo();
+    expect(m.redo()).toBe(true);
+    expect(serializeKgtm(m.toDoc())).toBe(pasted);
+    expect(m.value(s, 2, 2)).toBe(2);
+
+    m.pasteInternal(m.copyRange(s, at(1, 1, 1, 2), true), s, at(4, 3));
+    const moved = serializeKgtm(m.toDoc());
+    m.undo();
+    expect(m.redo()).toBe(true);
+    expect(serializeKgtm(m.toDoc())).toBe(moved);
+    expect([m.input(s, 4, 3), m.input(s, 4, 4), m.value(s, 4, 4)]).toEqual([1, '=C4*2', 2]);
+  });
+
+  it('복사한 범위와 겹치게 붙여도 복사할 때 내용으로 붙인다', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [[1, '=A1*2'], [2, '=A2*2']] }));
+    const s = m.sheets[0].id;
+    m.pasteInternal(m.copyRange(s, at(1, 1, 2, 2)), s, at(2, 1));
+    expect([1, 2, 3].map((r) => [m.input(s, r, 1), m.input(s, r, 2)])).toEqual([
+      [1, '=A1*2'],
+      [1, '=A2*2'],
+      [2, '=A3*2'],
+    ]);
+  });
+
+  it('다른 시트로 잘라내 붙이기는 하지 않는다(엔진 moveCells가 시트 없는 참조를 잘못 고침), 같은 시트 옮기기는 되돌리면 바이트 동일', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [[1, 2], ['=A1+B1']] }, { name: '한글', rows: [['=S!A1*10']] }));
+    const [s, k] = m.sheets.map((x) => x.id);
+    const before = serializeKgtm(m.toDoc());
+    expect(m.pasteInternal(m.copyRange(s, at(1, 1), true), k, at(3, 2))).toBeNull();
+    expect(serializeKgtm(m.toDoc())).toBe(before);
+    expect(m.canUndo).toBe(false);
+
+    expect(m.pasteInternal(m.copyRange(s, at(1, 1), true), s, at(3, 2))).toEqual(at(3, 2));
+    expect([m.input(s, 2, 1), m.input(k, 1, 1)]).toEqual(['=B3+B1', '=S!B3*10']);
+    expect([m.value(s, 2, 1), m.value(k, 1, 1)]).toEqual([3, 10]);
+    m.undo();
+    expect(serializeKgtm(m.toDoc())).toBe(before);
+    expect([m.value(s, 2, 1), m.value(k, 1, 1)]).toEqual([3, 10]);
+  });
+
+  it('옮길 수 없는 잘라내기는 아무것도 하지 않는다(값 복사로 바꾸지 않는다)', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [[1, 2]] }));
+    const s = m.sheets[0].id;
+    const clip = m.copyRange(s, at(1, 1, 1, 2), true);
+    // 시트 끝(열 18278)을 넘는 자리
+    expect(m.pasteInternal(clip, s, at(1, 18278))).toBeNull();
+    expect(m.canUndo).toBe(false);
+    expect([m.input(s, 1, 1), m.input(s, 1, 2)]).toEqual([1, 2]);
+  });
+
+  it('엔진이 붙이기를 거부하면 예외, 모델과 계산값은 그대로', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [['=B1', 5]] }));
+    const s = m.sheets[0].id;
+    const before = serializeKgtm(m.toDoc());
+    expect(() => m.pasteValues(s, at(1, 18278), [['1', '2']])).toThrow();
+    expect(() => m.pasteInternal(m.copyRange(s, at(1, 1, 1, 2)), s, at(1, 18278))).toThrow();
+    expect(serializeKgtm(m.toDoc())).toBe(before);
+    expect(m.canUndo).toBe(false);
+    expect(m.value(s, 1, 1)).toBe(5);
+  });
+});
+
+describe('밖으로 복사한 글자를 다시 붙이기(종류 유지)', () => {
+  it('글자 "001"·\'TRUE·\'=abc, 날짜 셀: TSV로 나갔다가 빈 칸·날짜 칸에 붙이면 원래 셀', () => {
+    const cells: KgtmCell[] = ['001', 'TRUE', "'=abc", { v: 45000.5, fmt: 'datetime' }, { v: 1.5, fmt: 'duration' }, 7];
+    const texts = [cells.map((c) => clipboardText(c, null))];
+    const tsv = toTsv(texts);
+    expect(tsv).toBe("'001\t'TRUE\t'=abc\t2023-03-15T12:00:00\t1 day, 12:00:00\t7\r\n");
+
+    // 날짜·기간 서식이 있는 칸으로
+    const m = TableModel.open(
+      docOf({ name: 'S', rows: [[null, null, null, { v: 1, fmt: 'datetime' }, { v: 0, fmt: 'duration' }, null]] }),
+    );
+    const s = m.sheets[0].id;
+    m.pasteValues(s, at(1, 1), fromTsv(tsv));
+    expect([1, 2, 3, 4, 5, 6].map((c) => m.input(s, 1, c))).toEqual(cells);
+
+    // 빈 칸으로: 날짜·기간은 서식이 없으니 글자로 남는다
+    m.pasteValues(s, at(2, 1), fromTsv(tsv));
+    expect([1, 2, 3, 4, 5, 6].map((c) => m.input(s, 2, c))).toEqual([
+      '001',
+      'TRUE',
+      "'=abc",
+      '2023-03-15T12:00:00',
+      '1 day, 12:00:00',
+      7,
+    ]);
+  });
+
+  it('수식 칸은 계산값을 내보낸다', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [[2, '=A1*3', '="00"&A1']] }));
+    const s = m.sheets[0].id;
+    expect([1, 2, 3].map((c) => clipboardText(m.input(s, 1, c), m.value(s, 1, c)))).toEqual(['2', '6', '002']);
+  });
+
+  it('툴 안에서 복사한 글자 셀 "001"·"TRUE"는 그대로 붙는다', () => {
+    const m = TableModel.open(docOf({ name: 'S', rows: [['001', 'TRUE', "'=abc"]] }));
+    const s = m.sheets[0].id;
+    m.pasteInternal(m.copyRange(s, at(1, 1, 1, 3)), s, at(2, 1));
+    expect([1, 2, 3].map((c) => m.input(s, 2, c))).toEqual(['001', 'TRUE', "'=abc"]);
   });
 });

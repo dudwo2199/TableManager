@@ -454,12 +454,19 @@ export class TableModel {
     return copied;
   }
 
+  /** 이 모델의 가장 최근 복사 기록인가(그렇다면 `pasteInternal`로 붙인다). */
+  ownsCopy(clip: CopiedCells): boolean {
+    return clip === this.copied && clip.rows > 0;
+  }
+
   /**
-   * 이 모델에서 복사한 것을 붙인다(되돌리기 하나). 붙인 범위, 또는 붙일 수 없으면 null
-   * (다른 모델의 복사, 더 최근 복사가 있는 예전 복사).
+   * 이 모델에서 복사한 것을 붙인다(되돌리기 하나). 붙인 범위, 또는 붙이지 않았으면 null
+   * (다른 모델의 복사, 더 최근 복사가 있는 예전 복사, 옮길 수 없는 자리로의 잘라내기).
+   * 엔진이 붙이기를 거부하면(시트 크기를 넘는 자리 등) 모델을 그대로 두고 예외를 던진다.
    * 복사: 수식은 엑셀처럼 상대 참조를 붙인 자리만큼 밀고($ 고정은 그대로), 밀 필요 없는 수식과 값은 셀 그대로.
    * 고른 범위가 복사한 크기의 배수면 되풀이해 채운다.
-   * 잘라내기: 그 뒤 모델이 바뀌지 않았으면 옮긴다(옮긴 셀을 가리키던 참조도 따라간다). 옮긴 뒤에는 옮긴 자리를 복사한 것이 된다.
+   * 잘라내기: 그 뒤 모델이 바뀌지 않았으면 같은 시트 안에서 옮긴다(옮긴 셀을 가리키던 참조도 따라간다, 다른 시트로는 null).
+   * 옮긴 뒤에는 옮긴 자리를 복사한 것이 된다.
    */
   pasteInternal(clip: CopiedCells, sheet: number, target: CellRange): CellRange | null {
     const c = this.copied;
@@ -721,9 +728,12 @@ export class TableModel {
   }
 
   // 잘라낸 범위를 (sheet, row, col)로 옮긴다. 참조 고치기는 엔진의 moveCells에 맡긴다.
+  // 다른 시트로는 옮기지 않는다(null): HyperFormula 3.5의 moveCells는 시트를 넘을 때 시트 이름 없는 참조를
+  // 잘못 고친다(옮긴 셀의 =B1이 새 시트의 B1을, 옮긴 셀을 가리키던 =A1이 원래 시트의 새 주소를 가리킨다).
   private move(c: Copied, sheet: number, row: number, col: number): CellRange | null {
+    if (sheet !== c.sheet) return null;
     const range = { row, col, row2: row + c.rows - 1, col2: col + c.cols - 1 };
-    if (sheet !== c.sheet || row !== c.row || col !== c.col) {
+    if (row !== c.row || col !== c.col) {
       const from = this.hfIds.get(c.sheet)!;
       const source = {
         start: { sheet: from, row: c.row - 1, col: c.col - 1 },

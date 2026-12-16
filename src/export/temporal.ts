@@ -54,3 +54,34 @@ function formatDuration(serial: number): string {
   if (days === 0) return time;
   return `${days} ${Math.abs(days) === 1 ? 'day' : 'days'}, ${time}`;
 }
+
+// `.ffffff`(마이크로초 6자리, formatTemporal은 밀리초까지만 쓴다) → 밀리초.
+const fracMs = (f: string | undefined) => (f ? Math.round(Number(f) / 1000) : 0);
+
+/**
+ * formatTemporal이 쓴 글자를 일련번호로 되돌린다(그 kind의 형식이 아니면 null).
+ * 되돌린 값을 다시 formatTemporal하면 같은 글자가 되는 것만 받는다(없는 날짜·범위 밖 시각 등은 null).
+ */
+export function parseTemporal(text: string, kind: TemporalKind): number | null {
+  const candidates: number[] = [];
+  if (kind === 'duration') {
+    const m = /^(?:(-?\d+) days?, )?(\d+):(\d{2}):(\d{2})(?:\.(\d{6}))?$/.exec(text);
+    if (!m) return null;
+    const total = Number(m[1] ?? 0) * DAY_MS + Number(m[2]) * 3600000 + Number(m[3]) * 60000 + Number(m[4]) * 1000;
+    candidates.push((total + fracMs(m[5])) / DAY_MS);
+  } else {
+    const time = /^(\d{2}):(\d{2}):(\d{2})(?:\.(\d{6}))?$/.exec(text);
+    const full = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{6}))?$/.exec(text);
+    if (time) {
+      const ms = Number(time[1]) * 3600000 + Number(time[2]) * 60000 + Number(time[3]) * 1000 + fracMs(time[4]);
+      candidates.push(ms / DAY_MS);
+    } else if (full) {
+      const [, y, mo, d, h, mi, s, f] = full;
+      const day = Math.round((Date.UTC(Number(y), Number(mo) - 1, Number(d)) - EPOCH_MS) / DAY_MS);
+      const frac = (Number(h) * 3600000 + Number(mi) * 60000 + Number(s) * 1000 + fracMs(f)) / DAY_MS;
+      // formatTemporal은 0 < 일련번호 < 60에서 하루를 더해 쓴다(1900-02-29가 없어서). 그 경우를 먼저 본다.
+      candidates.push(day - 1 + frac, day + frac);
+    } else return null;
+  }
+  return candidates.find((v) => formatTemporal(v, kind) === text) ?? null;
+}

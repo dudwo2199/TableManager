@@ -1,10 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ClipboardEvent, CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import { fromTsv, toTsv } from '../../editor/clipboard';
+import { clipboardText, fromTsv, toTsv, valueText } from '../../editor/clipboard';
 import type { CopiedCells, TableModel } from '../../editor/model';
-import type { RawCell } from '../../export/sheet';
 import { colLetter, isFlagged } from '../../export/convert';
-import { formatTemporal } from '../../export/temporal';
 import { displayText, editText, editedCell } from '../../kgtm/format';
 import type { KgtmCell } from '../../kgtm/types';
 import FindBar from './FindBar';
@@ -37,14 +35,7 @@ export function useModelRevision(model: TableModel): number {
   return rev;
 }
 
-/** 계산값을 셀에 보이는 글자로. */
-export function valueText(v: RawCell): string {
-  if (v === null) return '';
-  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  if (typeof v === 'number' || typeof v === 'string') return String(v);
-  if (v.kind === 'error') return v.code;
-  return formatTemporal(v.serial, v.kind);
-}
+export { valueText };
 
 export function isFormulaCell(cell: KgtmCell): boolean {
   if (typeof cell === 'string') return cell.startsWith('=');
@@ -59,10 +50,12 @@ export function commitText(model: TableModel, sheet: number, row: number, col: n
   return true;
 }
 
+type Cell = { row: number; col: number };
+
 /** 찾기: 보이는 값이나 수식 글자에 query가 든 셀(대소문자 무시, 행 순서). 빈 query는 없음. */
-export function findCells(model: TableModel, sheet: number, query: string): { row: number; col: number }[] {
+export function findCells(model: TableModel, sheet: number, query: string): Cell[] {
   const q = query.toLowerCase();
-  const found: { row: number; col: number }[] = [];
+  const found: Cell[] = [];
   if (q === '') return found;
   const rows = model.rowCount(sheet);
   const cols = model.colCount(sheet);
@@ -401,7 +394,7 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     const texts: string[][] = [];
     for (let r = rMin; r <= rMax; r++) {
       const line: string[] = [];
-      for (let c = cMin; c <= cMax; c++) line.push(valueText(model.value(sheet, r, c)));
+      for (let c = cMin; c <= cMax; c++) line.push(clipboardText(model.input(sheet, r, c), model.value(sheet, r, c)));
       texts.push(line);
     }
     const text = toTsv(texts);
@@ -414,19 +407,33 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain');
     const mem = copied.current;
-    const range =
-      (mem && sameTsv(text, mem.text) ? model.pasteInternal(mem.clip, sheet, selection) : null) ??
-      model.pasteValues(sheet, selection, fromTsv(text));
+    let range: Selection | null;
+    try {
+      // 툴 안에서 복사한 것이면 붙일 수 없을 때(옮길 수 없는 잘라내기)도 값으로 바꿔 붙이지 않는다.
+      range =
+        mem && sameTsv(text, mem.text) && model.ownsCopy(mem.clip)
+          ? model.pasteInternal(mem.clip, sheet, selection)
+          : model.pasteValues(sheet, selection, fromTsv(text));
+    } catch {
+      // 엔진이 거부했다(시트 크기를 넘는 자리 등). 모델은 바뀌지 않았다.
+      return;
+    }
     if (!range) return;
     select(range, 'active');
     onEdit?.(range);
   };
 
   // ---- 찾기 ----
-  const matches = useMemo(() => {
-    void rev;
-    return findQuery ? findCells(model, sheet, findQuery) : [];
-  }, [model, sheet, rev, findQuery]);
+  // 같은 모델 내용·시트·글자면 다시 찾지 않는다(글자를 바꿀 때 첫 셀로 가며 찾은 결과를 그리기에도 쓴다).
+  const findCache = useRef<{ model: TableModel; sheet: number; rev: number; query: string; found: Cell[] } | null>(null);
+  const matchesFor = (query: string): Cell[] => {
+    const c = findCache.current;
+    if (c && c.model === model && c.sheet === sheet && c.rev === rev && c.query === query) return c.found;
+    const found = findCells(model, sheet, query);
+    findCache.current = { model, sheet, rev, query, found };
+    return found;
+  };
+  const matches = findQuery ? matchesFor(findQuery) : [];
   const current = matches.findIndex((m) => m.row === selection.row && m.col === selection.col);
 
   const openFind = () => {
@@ -442,22 +449,22 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     focusEditor();
   };
 
-  const goTo = (m: { row: number; col: number } | undefined) => {
+  const goTo = (m: Cell | undefined) => {
     if (m) select({ row: m.row, col: m.col, row2: m.row, col2: m.col }, 'active');
   };
 
   // 글자를 바꾸면 첫 셀로 간다.
   const changeQuery = (q: string) => {
     setFindQuery(q);
-    goTo(findCells(model, sheet, q)[0]);
+    goTo(matchesFor(q)[0]);
   };
 
   // 활성 셀 다음(이전) 찾은 셀로, 끝에서는 처음(끝)으로 돌아간다.
   const findNext = (dir: 1 | -1) => {
     if (matches.length === 0) return;
     const { row, col } = selection;
-    const after = (m: { row: number; col: number }) => m.row > row || (m.row === row && m.col > col);
-    const before = (m: { row: number; col: number }) => m.row < row || (m.row === row && m.col < col);
+    const after = (m: Cell) => m.row > row || (m.row === row && m.col > col);
+    const before = (m: Cell) => m.row < row || (m.row === row && m.col < col);
     if (dir === 1) goTo(matches.find(after) ?? matches[0]);
     else goTo(matches.filter(before).pop() ?? matches[matches.length - 1]);
   };

@@ -455,6 +455,52 @@ describe('Grid 복사·붙여넣기', () => {
     expect(model.input(sheet, 5, 2)).toBe('=A8+1');
   });
 
+  it('밖으로 복사할 때 다시 붙여도 종류가 그대로인 글자를 쓴다(글자 셀은 \', 날짜는 formatTemporal)', async () => {
+    const { user } = setup(tableRows([['001', 'TRUE', { v: 45000.5, fmt: 'datetime' }, '=A5&"x"']]));
+    await user.click(cell('A5')!);
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}');
+    const cb = fakeClipboard();
+    fireEvent.copy(editor(), { clipboardData: cb });
+    expect(cb.text()).toBe("'001\t'TRUE\t2023-03-15T12:00:00\t001x\r\n");
+  });
+
+  it('툴 안의 복사인데 붙일 수 없으면(옮길 수 없는 잘라내기 등) 값으로 바꿔 붙이지 않는다', async () => {
+    const { user, model } = setup(tableRows([[5]]));
+    await user.click(cell('A5')!);
+    const cb = fakeClipboard();
+    fireEvent.cut(editor(), { clipboardData: cb });
+    vi.spyOn(model, 'pasteInternal').mockReturnValue(null);
+    const values = vi.spyOn(model, 'pasteValues');
+    await user.click(cell('B9')!);
+    fireEvent.paste(editor(), { clipboardData: cb });
+    expect(values).not.toHaveBeenCalled();
+    expect(model.canUndo).toBe(false);
+  });
+
+  it('엔진이 붙이기를 거부해도 이벤트 밖으로 오류가 나가지 않고 모델은 그대로', async () => {
+    const { user, model, sheet } = setup(tableRows([[5]]));
+    vi.spyOn(model, 'pasteValues').mockImplementation(() => {
+      throw new Error('엔진 거부');
+    });
+    await user.click(cell('A5')!);
+    const errors: unknown[] = [];
+    const onError = (e: ErrorEvent) => {
+      errors.push(e.error);
+      e.preventDefault();
+    };
+    window.addEventListener('error', onError);
+    try {
+      fireEvent.paste(editor(), { clipboardData: fakeClipboard('1\t2') });
+    } catch (err) {
+      errors.push(err);
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+    expect(errors).toEqual([]);
+    expect(model.input(sheet, 5, 1)).toBe(5);
+    expect(address()).toBe('A5');
+  });
+
   it('편집 중에는 입력 칸의 기본 복사·붙여넣기를 막지 않는다', async () => {
     const { user, model, sheet } = setup(tableRows([[1]]));
     await user.click(cell('A5')!);

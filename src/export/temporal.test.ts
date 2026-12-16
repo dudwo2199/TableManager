@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatTemporal, temporalKind } from './temporal';
+import { formatTemporal, parseTemporal, temporalKind } from './temporal';
 
 describe('temporalKind', () => {
   it.each([
@@ -56,5 +56,36 @@ describe('formatTemporal duration', () => {
     [-1, '-1 day, 0:00:00'],
   ])('%s -> %s', (v, expected) => {
     expect(formatTemporal(v, 'duration')).toBe(expected);
+  });
+});
+
+describe('parseTemporal(formatTemporal의 반대)', () => {
+  it.each([
+    [45000, 'datetime'],
+    [45000.5, 'datetime'],
+    [45000.25 + 0.123 / 86400, 'datetime'],
+    [0.75, 'datetime'],
+    [0, 'datetime'],
+    [1, 'datetime'],
+    [59, 'datetime'],
+    [61, 'datetime'],
+    [0.5, 'duration'],
+    [1.5, 'duration'],
+    [3, 'duration'],
+    [-0.25, 'duration'],
+    [-1.5, 'duration'],
+  ] as const)('%s (%s) 왕복', (serial, kind) => {
+    const text = formatTemporal(serial, kind);
+    const back = parseTemporal(text, kind);
+    expect(back).not.toBeNull();
+    expect(formatTemporal(back!, kind)).toBe(text);
+    expect(back).toBeCloseTo(serial, 9);
+  });
+
+  it('형식이 맞지 않으면 null', () => {
+    for (const t of ['', 'abc', '2023-03-15', '2023-13-01T00:00:00', '2023-02-30T00:00:00', '25:00:00', '1 days, 1:00:00'])
+      expect(parseTemporal(t, 'datetime'), t).toBeNull();
+    expect(parseTemporal('2023-03-15T12:00:00', 'duration')).toBeNull();
+    expect(parseTemporal('1 days, 1:00:00', 'duration')).toBeNull();
   });
 });

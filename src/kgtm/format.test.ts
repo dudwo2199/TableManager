@@ -187,6 +187,17 @@ describe('셀 표기', () => {
     expect(editedCell(null, '=1')).toBe('=1');
   });
 
+  it('editedCell: 날짜·기간 셀에 그 서식의 글자(formatTemporal)를 넣으면 숫자로 바꾸고 fmt를 유지한다', () => {
+    const date = { v: 1, fmt: 'datetime' } as const;
+    expect(editedCell(date, '2023-03-15T12:00:00')).toEqual({ v: 45000.5, fmt: 'datetime' });
+    expect(editedCell(date, '12:00:00')).toEqual({ v: 0.5, fmt: 'datetime' });
+    expect(editedCell({ v: '=A1', fmt: 'duration' }, '1 day, 12:00:00')).toEqual({ v: 1.5, fmt: 'duration' });
+    // 다른 서식의 글자, 서식 없는 셀은 글자 그대로
+    expect(editedCell(date, '1 day, 12:00:00')).toBe('1 day, 12:00:00');
+    expect(editedCell(null, '2023-03-15T12:00:00')).toBe('2023-03-15T12:00:00');
+    expect(editedCell(date, "'2023-03-15T12:00:00")).toBe('2023-03-15T12:00:00');
+  });
+
   it('editText: 편집 글자를 그대로 확정하면 같은 셀이 된다', () => {
     const cells: KgtmCell[] = [
       0, 1, -2.5, 1e21, 0.1 + 0.2, true, false,

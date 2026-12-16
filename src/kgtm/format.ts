@@ -1,3 +1,4 @@
+import { parseTemporal } from '../export/temporal';
 import type { KgtmCell, KgtmColumn, KgtmDoc, KgtmSheet } from './types';
 
 export class KgtmFormatError extends Error {
@@ -158,13 +159,18 @@ export function cellFromInput(text: string): KgtmCell {
 }
 
 /**
- * 편집한 글자로 셀을 새로 만든다. 날짜·기간 서식 셀(`{v, fmt}`)에 숫자나 수식을 넣으면 서식을 유지하고,
- * 빈 값·글자·참거짓이면 일반 셀이 된다.
+ * 편집한 글자로 셀을 새로 만든다. 날짜·기간 서식 셀(`{v, fmt}`)에 숫자나 수식, 또는 그 서식으로 보이는 글자
+ * (`formatTemporal` 형식, 예: `2023-03-15T12:00:00`)를 넣으면 서식을 유지하고(글자는 일련번호로),
+ * 빈 값·그 밖의 글자·참거짓이면 일반 셀이 된다. 앞에 `'`를 붙인 글자는 언제나 글자다.
  */
 export function editedCell(prev: KgtmCell, text: string): KgtmCell {
   const next = cellFromInput(text);
-  if (prev !== null && typeof prev === 'object' && (typeof next === 'number' || isFormula(next))) {
-    return { v: next, fmt: prev.fmt };
+  if (prev !== null && typeof prev === 'object') {
+    if (typeof next === 'number' || isFormula(next)) return { v: next, fmt: prev.fmt };
+    if (typeof next === 'string' && !text.startsWith("'")) {
+      const serial = parseTemporal(text, prev.fmt);
+      if (serial !== null) return { v: serial, fmt: prev.fmt };
+    }
   }
   return next;
 }

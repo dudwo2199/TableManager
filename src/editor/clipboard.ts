@@ -1,3 +1,29 @@
+import type { RawCell } from '../export/sheet';
+import { formatTemporal } from '../export/temporal';
+import { editText, isFormula } from '../kgtm/format';
+import type { KgtmCell } from '../kgtm/types';
+
+/** 계산값을 셀에 보이는 글자로. */
+export function valueText(v: RawCell): string {
+  if (v === null) return '';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (typeof v === 'number' || typeof v === 'string') return String(v);
+  if (v.kind === 'error') return v.code;
+  return formatTemporal(v.serial, v.kind);
+}
+
+/**
+ * 밖으로 복사할 때 셀 하나의 글자. 다시 붙이면(`editedCell`) 같은 셀이 되도록 쓴다.
+ * 수식 칸은 계산값(엑셀이 값으로 내보내는 것처럼, value), 날짜·기간 칸은 `formatTemporal` 글자
+ * (같은 서식 칸에 붙이면 일련번호로 돌아온다), 그 밖은 `editText`(숫자·참거짓·수식으로 읽힐 글자는 앞에 `'`).
+ */
+export function clipboardText(cell: KgtmCell, value: RawCell): string {
+  if (cell === null) return '';
+  if (typeof cell === 'object') return typeof cell.v === 'string' ? valueText(value) : formatTemporal(cell.v, cell.fmt);
+  if (isFormula(cell)) return valueText(value);
+  return editText(cell);
+}
+
 /**
  * 엑셀과 주고받는 탭 구분 텍스트.
  * 탭·줄바꿈·따옴표가 든 칸은 `"…"`로 감싸고 안의 `"`는 `""`로 쓴다. 줄 끝은 엑셀처럼 `\r\n`(마지막 줄 뒤에도).
