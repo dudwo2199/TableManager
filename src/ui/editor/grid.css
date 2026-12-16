@@ -1,5 +1,5 @@
 /* 표 그리드와 수식줄(시안 Main.dc.html). 색은 app.css 변수를 쓰고, 그리드에만 쓰는 색은 여기서 정한다. */
-.grid,
+.grid-wrap,
 .formula-bar {
   --g-head-text: #7f8798;
   --g-band: #1e222b;
@@ -10,6 +10,15 @@
   --g-active-bg: #243341;
   --g-range-bg: #222b36;
   --g-err-bg: #2a1e23;
+}
+
+/* 그리드와 그 위에 뜨는 찾기 창 */
+.grid-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .grid {
@@ -243,4 +252,68 @@
 
 .fb-result.err {
   color: var(--fail);
+}
+
+/* 찾기 창 */
+.find-bar {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 6px 6px 10px;
+  background: var(--sub);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+}
+
+.find-input {
+  width: 200px;
+  padding: 5px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font: 400 13px 'IBM Plex Sans KR', sans-serif;
+}
+
+.find-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.find-status {
+  min-width: 56px;
+  padding: 0 6px;
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-status.none {
+  color: var(--fail);
+}
+
+.find-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--dim);
+}
+
+.find-btn:hover:not(:disabled) {
+  background: var(--btn);
+  color: var(--text);
+}
+
+.find-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }

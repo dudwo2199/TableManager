@@ -383,3 +383,139 @@ describe('Grid 한글 조합·시트 전환', () => {
     expect(editor().value).toBe('');
   });
 });
+
+/** 클립보드 이벤트용 가짜 clipboardData. */
+function fakeClipboard(text = '') {
+  const store = new Map<string, string>([['text/plain', text]]);
+  return {
+    setData: (type: string, value: string) => void store.set(type, value),
+    getData: (type: string) => store.get(type) ?? '',
+    text: () => store.get('text/plain') ?? '',
+  };
+}
+
+describe('Grid 복사·붙여넣기', () => {
+  const editor = () => document.querySelector<HTMLInputElement>('input.grid-editor')!;
+  const sel = () => [...document.querySelectorAll('td.sel')].map((td) => td.getAttribute('data-addr'));
+
+  it('복사하면 보이는 값을 탭 구분 텍스트로 클립보드에 넣는다', async () => {
+    const { user } = setup(tableRows([[1, '=A5*2', 'a\tb']]));
+    await user.click(cell('A5')!);
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowRight}{/Shift}');
+    const cb = fakeClipboard();
+    expect(fireEvent.copy(editor(), { clipboardData: cb })).toBe(false);
+    expect(cb.text()).toBe('1\t2\t"a\tb"\r\n');
+  });
+
+  it('툴 안에서 복사한 수식은 상대 참조를 밀어 붙인다(되돌리기 하나), 붙인 범위를 고른다', async () => {
+    const { user, model, sheet } = setup(tableRows([[1, '=A5*2'], [2], [3]]));
+    await user.click(cell('B5')!);
+    const cb = fakeClipboard();
+    fireEvent.copy(editor(), { clipboardData: cb });
+    await user.click(cell('B6')!);
+    fireEvent.mouseDown(cell('B7')!, { shiftKey: true });
+    expect(fireEvent.paste(editor(), { clipboardData: cb })).toBe(false);
+    expect(model.input(sheet, 6, 2)).toBe('=A6*2');
+    expect(model.input(sheet, 7, 2)).toBe('=A7*2');
+    expect(cell('B7')!.textContent).toBe('6');
+    expect(sel()).toEqual(['B6', 'B7']);
+    model.undo();
+    expect([model.input(sheet, 6, 2), model.input(sheet, 7, 2)]).toEqual([null, null]);
+  });
+
+  it('밖에서 온 텍스트는 칸마다 값으로: "1\\t\\t3" → 숫자 1, 빈 칸, 숫자 3', async () => {
+    const { user, model, sheet } = setup(tableRows([['a', 'b', 'c']]));
+    await user.click(cell('A5')!);
+    fireEvent.paste(editor(), { clipboardData: fakeClipboard('1\t\t3') });
+    expect([1, 2, 3].map((c) => model.input(sheet, 5, c))).toEqual([1, null, 3]);
+    expect(sel()).toEqual(['A5', 'B5', 'C5']);
+    expect(address()).toBe('A5');
+  });
+
+  it('복사한 뒤 클립보드 글자가 바뀌었으면 밖에서 온 것으로 붙인다', async () => {
+    const { user, model, sheet } = setup(tableRows([['=B5', 7]]));
+    await user.click(cell('A5')!);
+    fireEvent.copy(editor(), { clipboardData: fakeClipboard() });
+    await user.click(cell('A6')!);
+    fireEvent.paste(editor(), { clipboardData: fakeClipboard('=C9') });
+    expect(model.input(sheet, 6, 1)).toBe('=C9');
+  });
+
+  it('잘라내고 붙이면 옮긴다', async () => {
+    const { user, model, sheet } = setup(tableRows([[5, '=A5+1']]));
+    await user.click(cell('A5')!);
+    const cb = fakeClipboard();
+    expect(fireEvent.cut(editor(), { clipboardData: cb })).toBe(false);
+    expect(cb.text()).toBe('5\r\n');
+    expect(model.input(sheet, 5, 1)).toBe(5);
+    await user.click(cell('A8')!);
+    fireEvent.paste(editor(), { clipboardData: cb });
+    expect(model.input(sheet, 5, 1)).toBeNull();
+    expect(model.input(sheet, 8, 1)).toBe(5);
+    expect(model.input(sheet, 5, 2)).toBe('=A8+1');
+  });
+
+  it('편집 중에는 입력 칸의 기본 복사·붙여넣기를 막지 않는다', async () => {
+    const { user, model, sheet } = setup(tableRows([[1]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('{F2}');
+    expect(fireEvent.paste(editor(), { clipboardData: fakeClipboard('9\t9') })).toBe(true);
+    expect(fireEvent.copy(editor(), { clipboardData: fakeClipboard() })).toBe(true);
+    expect(model.input(sheet, 5, 2)).toBeNull();
+  });
+});
+
+describe('Grid 찾기', () => {
+  const rows = tableRows([
+    ['KEY_HERO', '=A5', 1],
+    ['x', 'y', '=LOWER("KEY_")&"hero"'],
+    ['KEY_HERO_2', 'z', 3],
+  ]);
+  const findInput = () => screen.getByLabelText('찾기') as HTMLInputElement;
+
+  it('Ctrl+F → KEY_HERO 입력: 전체 개수와 첫 셀 선택, Enter/Shift+Enter로 다음·이전', async () => {
+    const { user } = setup(rows);
+    await user.click(cell('A8')!);
+    await user.keyboard('{Control>}f{/Control}');
+    expect(document.activeElement).toBe(findInput());
+    await user.keyboard('KEY_HERO');
+    // A5(값), B5(=A5의 값), C6(값 key_hero), A7(KEY_HERO_2) — 행 순서
+    expect(screen.getByText('1/4')).toBeTruthy();
+    expect(address()).toBe('A5');
+    await user.keyboard('{Enter}');
+    expect(address()).toBe('B5');
+    expect(screen.getByText('2/4')).toBeTruthy();
+    await user.keyboard('{Enter}{Enter}{Enter}');
+    expect(address()).toBe('A5');
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    expect(address()).toBe('A7');
+    expect(screen.getByText('4/4')).toBeTruthy();
+  });
+
+  it('수식 글자에서도 찾는다, 없으면 안내', async () => {
+    const { user } = setup(rows);
+    await user.click(cell('A1')!);
+    await user.keyboard('{Control>}f{/Control}');
+    await user.keyboard('LOWER');
+    expect(screen.getByText('1/1')).toBeTruthy();
+    expect(address()).toBe('C6');
+    await user.clear(findInput());
+    await user.keyboard('없는값');
+    expect(screen.getByText('찾는 값이 없어요')).toBeTruthy();
+    expect(address()).toBe('C6');
+  });
+
+  it('다음·이전 버튼, Esc로 닫으면 그리드로 돌아간다', async () => {
+    const { user } = setup(rows);
+    await user.click(cell('A1')!);
+    await user.keyboard('{Control>}f{/Control}hero');
+    await user.click(screen.getByRole('button', { name: '다음 찾기' }));
+    expect(address()).toBe('B5');
+    await user.click(screen.getByRole('button', { name: '이전 찾기' }));
+    expect(address()).toBe('A5');
+    await user.click(findInput());
+    await user.keyboard('{Escape}');
+    expect(screen.queryByLabelText('찾기')).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector('input.grid-editor'));
+  });
+});

@@ -1,7 +1,7 @@
 import type { HyperFormula } from 'hyperformula';
 import type { RawCell } from '../export/sheet';
 import { createEngine, engineContent, engineFormula, toRawCell } from '../formula/engine';
-import { serializeKgtm } from '../kgtm/format';
+import { editedCell, serializeKgtm } from '../kgtm/format';
 import type { KgtmCell, KgtmColumn, KgtmDoc, KgtmSheet } from '../kgtm/types';
 
 /** 셀 범위 편집(되돌리기 단위). */
@@ -32,6 +32,47 @@ interface SnapEdit {
 }
 
 type Edit = CellEdit | SnapEdit;
+
+/** 셀 범위(1부터). 두 끝은 어느 쪽이 먼저여도 된다(그리드의 Selection과 같은 모양). */
+export interface CellRange {
+  row: number;
+  col: number;
+  row2: number;
+  col2: number;
+}
+
+/** `copyRange`가 돌려주는 복사 기록. 붙일 때 `pasteInternal`에 그대로 넘긴다. */
+export interface CopiedCells {
+  readonly rows: number;
+  readonly cols: number;
+}
+
+interface Copied extends CopiedCells {
+  rows: number;
+  cols: number;
+  sheet: number;
+  row: number;
+  col: number;
+  /** 복사할 때의 셀(붙이면 수식만 참조를 밀고 나머지는 그대로). */
+  cells: KgtmCell[][];
+  /** 복사할 때 엔진의 수식 글자(수식 셀만). 붙인 결과가 이와 같으면 원문을 그대로 쓴다. */
+  hf: (string | undefined)[][];
+  /** 잘라내기. 그 뒤 모델이 바뀌지 않았을 때만(version) 옮기고, 아니면 복사처럼 붙인다. */
+  cut: boolean;
+  version: number;
+}
+
+function bounds(r: CellRange) {
+  return {
+    r1: Math.min(r.row, r.row2),
+    r2: Math.max(r.row, r.row2),
+    c1: Math.min(r.col, r.col2),
+    c2: Math.max(r.col, r.col2),
+  };
+}
+
+// 붙일 칸 수: 고른 칸 수가 복사한 칸 수의 배수면 고른 만큼 되풀이하고, 아니면 복사한 만큼.
+const tiled = (n: number, span: number) => (span > n && span % n === 0 ? span : n);
 
 interface Tagged {
   cell: KgtmCell;
@@ -155,6 +196,7 @@ export class TableModel {
   private savedVersion = 0;
   private dirtyCache: { version: number; value: boolean } | null = null;
   private sheetList: readonly { id: number; name: string }[] = [];
+  private copied: Copied | null = null;
 
   private constructor(doc: KgtmDoc) {
     this.hf = createEngine(doc);
@@ -239,7 +281,7 @@ export class TableModel {
         const rows = draft.get(sheet)!;
         if (rows.length > at - 1) rows.splice(at - 1, 0, ...Array.from({ length: count }, () => []));
       },
-      sheet,
+      [sheet],
     );
   }
 
@@ -253,7 +295,7 @@ export class TableModel {
       (draft) => {
         draft.get(sheet)!.splice(at - 1, count);
       },
-      sheet,
+      [sheet],
     );
   }
 
@@ -271,7 +313,7 @@ export class TableModel {
         const cols = columns.get(sheet)!;
         if (cols.length > at - 1) cols.splice(at - 1, 0, ...Array.from({ length: count }, () => ({})));
       },
-      sheet,
+      [sheet],
     );
   }
 
@@ -286,7 +328,7 @@ export class TableModel {
         for (const row of draft.get(sheet)!) row.splice(at - 1, count);
         columns.get(sheet)!.splice(at - 1, count);
       },
-      sheet,
+      [sheet],
     );
   }
 
@@ -396,6 +438,58 @@ export class TableModel {
     const frozen = { rows: Math.max(0, Math.trunc(rows)), cols: Math.max(0, Math.trunc(cols)) };
     if (frozen.rows === s.frozen.rows && frozen.cols === s.frozen.cols) return;
     this.metaEdit(new Map([[sheet, { ...s, frozen }]]));
+  }
+
+  // ---- 복사·붙여넣기 ----
+
+  /**
+   * 범위를 복사(cut이면 잘라내기)한다. 모델은 바뀌지 않는다.
+   * 돌려준 기록은 가장 최근 복사일 때만 `pasteInternal`로 붙일 수 있다.
+   */
+  copyRange(sheet: number, range: CellRange, cut = false): CopiedCells {
+    const { r1, r2, c1, c2 } = bounds(range);
+    const copied: Copied = { rows: 0, cols: 0, sheet, row: r1, col: c1, cells: [], hf: [], cut, version: this.version };
+    this.copied = copied;
+    if (this.data.has(sheet) && r1 >= 1 && c1 >= 1) this.snapshot(copied, sheet, r1, c1, r2 - r1 + 1, c2 - c1 + 1);
+    return copied;
+  }
+
+  /**
+   * 이 모델에서 복사한 것을 붙인다(되돌리기 하나). 붙인 범위, 또는 붙일 수 없으면 null
+   * (다른 모델의 복사, 더 최근 복사가 있는 예전 복사).
+   * 복사: 수식은 엑셀처럼 상대 참조를 붙인 자리만큼 밀고($ 고정은 그대로), 밀 필요 없는 수식과 값은 셀 그대로.
+   * 고른 범위가 복사한 크기의 배수면 되풀이해 채운다.
+   * 잘라내기: 그 뒤 모델이 바뀌지 않았으면 옮긴다(옮긴 셀을 가리키던 참조도 따라간다). 옮긴 뒤에는 옮긴 자리를 복사한 것이 된다.
+   */
+  pasteInternal(clip: CopiedCells, sheet: number, target: CellRange): CellRange | null {
+    const c = this.copied;
+    if (clip !== c || c.rows === 0 || !this.data.has(sheet)) return null;
+    const { r1, c1 } = bounds(target);
+    if (c.cut && c.version === this.version && this.data.has(c.sheet)) return this.move(c, sheet, r1, c1);
+    return this.pasteCopy(c, sheet, target);
+  }
+
+  /**
+   * 밖에서 온 글자(탭 구분 텍스트를 나눈 것)를 칸마다 입력한 것처럼 붙인다(되돌리기 하나).
+   * 날짜·기간 서식 칸은 `editedCell` 규칙을 따른다. 줄마다 칸 수가 달라 빈 자리는 건드리지 않는다.
+   * 고른 범위가 붙일 크기의 배수면 되풀이해 채운다. 붙인 범위, 붙일 것이 없으면 null.
+   */
+  pasteValues(sheet: number, target: CellRange, texts: string[][]): CellRange | null {
+    const h = texts.length;
+    const w = texts.reduce((m, r) => Math.max(m, r.length), 0);
+    if (h === 0 || w === 0 || !this.data.has(sheet)) return null;
+    const { r1, r2, c1, c2 } = bounds(target);
+    const rows = tiled(h, r2 - r1 + 1);
+    const cols = tiled(w, c2 - c1 + 1);
+    const out = Array.from({ length: rows }, (_, i) =>
+      Array.from({ length: cols }, (_, j) => {
+        const prev = this.input(sheet, r1 + i, c1 + j);
+        const text = texts[i % h][j % w];
+        return text === undefined ? prev : editedCell(prev, text);
+      }),
+    );
+    this.setCells(sheet, r1, c1, out);
+    return { row: r1, col: c1, row2: r1 + rows - 1, col2: c1 + cols - 1 };
   }
 
   // ---- 되돌리기 ----
@@ -509,12 +603,12 @@ export class TableModel {
    * 엔진이 참조를 고치는 구조 작업 하나를 되돌리기 단위로 실행한다.
    * hfOp: 엔진 작업(시트 번호 대응도 여기서). modelOp: 모델 쪽 모양 바꾸기
    * (draft는 시트별 셀 격자, 셀마다 작업 전 엔진 수식 글자가 붙어 있다).
-   * target: 모양이 바뀌는 시트(끝의 빈 칸·빈 줄·빈 열 설정을 정리한다). 다른 시트는 모양을 그대로 둔다.
+   * targets: 모양이 바뀌는 시트(끝의 빈 칸·빈 줄·빈 열 설정을 정리한다). 다른 시트는 모양을 그대로 둔다.
    */
   private structural(
     hfOp: () => void,
     modelOp: (draft: Map<number, Tagged[][]>, columns: Map<number, KgtmColumn[]>) => void,
-    target?: number,
+    targets: readonly number[] = [],
   ): boolean {
     const before = new Map<number, KgtmSheet>();
     const draft = new Map<number, Tagged[][]>();
@@ -536,7 +630,7 @@ export class TableModel {
     for (const [id, s] of this.data) {
       const grid = draft.get(id);
       if (!grid) continue; // 새로 더한 시트
-      if (id === target) trimRows(grid, isBlankTagged);
+      if (targets.includes(id)) trimRows(grid, isBlankTagged);
       const formulas = this.hf.getSheetFormulas(this.hfIds.get(id)!);
       const rows = grid.map((line, r) =>
         line.map(({ cell, hf }, c) => {
@@ -547,7 +641,7 @@ export class TableModel {
         }),
       );
       const cols = columns.get(id)!;
-      if (id === target) trimColumns(cols);
+      if (targets.includes(id)) trimColumns(cols);
       this.data.set(id, { name: s.name, columns: cols, frozen: s.frozen, rows });
     }
 
@@ -564,6 +658,108 @@ export class TableModel {
     }
     this.push({ kind: 'snap', before: b, after: a, content });
     return true;
+  }
+
+  // 복사 기록에 지금 셀과 엔진 수식 글자를 담고, 엔진 클립보드에도 복사해 둔다.
+  private snapshot(c: Copied, sheet: number, row: number, col: number, rows: number, cols: number): void {
+    const h = this.hfIds.get(sheet)!;
+    const grid = <T>(fn: (r: number, col: number) => T): T[][] =>
+      Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => fn(row + i, col + j)));
+    c.rows = rows;
+    c.cols = cols;
+    c.sheet = sheet;
+    c.row = row;
+    c.col = col;
+    c.cells = grid((r, cc) => cloneCell(this.input(sheet, r, cc)));
+    c.hf = grid((r, cc) =>
+      formulaOf(this.input(sheet, r, cc)) === undefined
+        ? undefined
+        : this.hf.getCellFormula({ sheet: h, row: r - 1, col: cc - 1 }),
+    );
+    this.hf.copy({
+      start: { sheet: h, row: row - 1, col: col - 1 },
+      end: { sheet: h, row: row - 2 + rows, col: col - 2 + cols },
+    });
+  }
+
+  // 엔진 클립보드(복사할 때 내용)를 붙여 참조가 밀린 수식 글자를 받고, 사용자 표기로 되돌려 셀에 쓴다.
+  private pasteCopy(c: Copied, sheet: number, target: CellRange): CellRange {
+    const { r1, r2, c1, c2 } = bounds(target);
+    const rows = tiled(c.rows, r2 - r1 + 1);
+    const cols = tiled(c.cols, c2 - c1 + 1);
+    const h = this.hfIds.get(sheet)!;
+    const out: KgtmCell[][] = Array.from({ length: rows }, () => Array<KgtmCell>(cols).fill(null));
+    try {
+      for (let ti = 0; ti < rows; ti += c.rows) {
+        for (let tj = 0; tj < cols; tj += c.cols) {
+          this.hf.paste({ sheet: h, row: r1 - 1 + ti, col: c1 - 1 + tj });
+          c.cells.forEach((line, i) =>
+            line.forEach((src, j) => {
+              const text = formulaOf(src);
+              const now =
+                text === undefined
+                  ? undefined
+                  : this.hf.getCellFormula({ sheet: h, row: r1 - 1 + ti + i, col: c1 - 1 + tj + j });
+              out[ti + i][tj + j] =
+                text === undefined || now === undefined || now === c.hf[i][j]
+                  ? cloneCell(src)
+                  : withFormula(src, userFormula(text, now, this.hf));
+            }),
+          );
+        }
+      }
+    } catch (err) {
+      // 엔진에 붙인 것을 모델 내용으로 되돌린다.
+      this.hf.setCellContents(
+        { sheet: h, row: r1 - 1, col: c1 - 1 },
+        out.map((line, i) => line.map((_, j) => engineContent(this.input(sheet, r1 + i, c1 + j)))),
+      );
+      throw err;
+    }
+    this.setCells(sheet, r1, c1, out);
+    return { row: r1, col: c1, row2: r1 + rows - 1, col2: c1 + cols - 1 };
+  }
+
+  // 잘라낸 범위를 (sheet, row, col)로 옮긴다. 참조 고치기는 엔진의 moveCells에 맡긴다.
+  private move(c: Copied, sheet: number, row: number, col: number): CellRange | null {
+    const range = { row, col, row2: row + c.rows - 1, col2: col + c.cols - 1 };
+    if (sheet !== c.sheet || row !== c.row || col !== c.col) {
+      const from = this.hfIds.get(c.sheet)!;
+      const source = {
+        start: { sheet: from, row: c.row - 1, col: c.col - 1 },
+        end: { sheet: from, row: c.row - 2 + c.rows, col: c.col - 2 + c.cols },
+      };
+      const dest = { sheet: this.hfIds.get(sheet)!, row: row - 1, col: col - 1 };
+      if (!this.hf.isItPossibleToMoveCells(source, dest)) return null;
+      this.structural(
+        () => this.hf.moveCells(source, dest),
+        (draft) => {
+          const src = draft.get(c.sheet)!;
+          const dst = draft.get(sheet)!;
+          const block = Array.from({ length: c.rows }, (_, i) =>
+            Array.from({ length: c.cols }, (_, j) => src[c.row - 1 + i]?.[c.col - 1 + j] ?? { cell: null }),
+          );
+          for (let i = 0; i < c.rows; i++) {
+            const line = src[c.row - 1 + i];
+            if (!line) continue;
+            for (let j = 0; j < c.cols; j++) if (c.col - 1 + j < line.length) line[c.col - 1 + j] = { cell: null };
+          }
+          block.forEach((cells, i) => {
+            const r = row - 1 + i;
+            while (dst.length <= r) dst.push([]);
+            const line = dst[r];
+            cells.forEach((t, j) => {
+              while (line.length <= col - 1 + j) line.push({ cell: null });
+              line[col - 1 + j] = t;
+            });
+          });
+        },
+        [c.sheet, sheet],
+      );
+    }
+    c.cut = false;
+    this.snapshot(c, sheet, row, col, c.rows, c.cols);
+    return range;
   }
 
   // 엔진과 상관없는 변경(열 설정·틀 고정·시트 순서).

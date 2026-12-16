@@ -1,11 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import type { TableModel } from '../../editor/model';
+import type { ClipboardEvent, CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { fromTsv, toTsv } from '../../editor/clipboard';
+import type { CopiedCells, TableModel } from '../../editor/model';
 import type { RawCell } from '../../export/sheet';
 import { colLetter, isFlagged } from '../../export/convert';
 import { formatTemporal } from '../../export/temporal';
-import { editText, editedCell } from '../../kgtm/format';
+import { displayText, editText, editedCell } from '../../kgtm/format';
 import type { KgtmCell } from '../../kgtm/types';
+import FindBar from './FindBar';
 import './grid.css';
 
 /** 고른 범위(1부터). (row, col)이 활성 셀, (row2, col2)가 반대쪽 끝. */
@@ -56,6 +58,29 @@ export function commitText(model: TableModel, sheet: number, row: number, col: n
   model.setCell(sheet, row, col, editedCell(prev, text));
   return true;
 }
+
+/** 찾기: 보이는 값이나 수식 글자에 query가 든 셀(대소문자 무시, 행 순서). 빈 query는 없음. */
+export function findCells(model: TableModel, sheet: number, query: string): { row: number; col: number }[] {
+  const q = query.toLowerCase();
+  const found: { row: number; col: number }[] = [];
+  if (q === '') return found;
+  const rows = model.rowCount(sheet);
+  const cols = model.colCount(sheet);
+  for (let r = 1; r <= rows; r++) {
+    for (let c = 1; c <= cols; c++) {
+      const input = model.input(sheet, r, c);
+      if (input === null) continue;
+      const hit =
+        valueText(model.value(sheet, r, c)).toLowerCase().includes(q) ||
+        (isFormulaCell(input) && displayText(input).toLowerCase().includes(q));
+      if (hit) found.push({ row: r, col: c });
+    }
+  }
+  return found;
+}
+
+// 클립보드 글자가 복사할 때 넣은 글자와 같은가(앱마다 줄 끝·끝 줄바꿈이 달라질 수 있어 칸으로 비교).
+const sameTsv = (a: string, b: string) => JSON.stringify(fromTsv(a)) === JSON.stringify(fromTsv(b));
 
 interface Editing {
   sheet: number;
@@ -199,6 +224,11 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
   const composing = useRef(false);
   const dragging = useRef(false);
   const reveal = useRef<'active' | 'end' | null>(null);
+  // 마지막으로 복사한 것(클립보드에 넣은 글자와 모델의 복사 기록). 붙일 글자가 같으면 툴 안에서 복사한 것으로 본다.
+  const copied = useRef<{ text: string; clip: CopiedCells } | null>(null);
+  // 찾기 창(null이면 닫힘)과 찾는 글자.
+  const [findQuery, setFindQuery] = useState<string | null>(null);
+  const findRef = useRef<HTMLInputElement>(null);
 
   useLayoutEffect(() => {
     if (viewport) return;
@@ -363,6 +393,75 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     onEdit?.({ row: rMin, col: cMin, row2: rMax, col2: cMax });
   };
 
+  // ---- 복사·붙여넣기 ----
+  // 편집 중에는 입력 칸의 기본 동작(글자 복사·붙여넣기)을 그대로 둔다.
+  const copyOut = (e: ClipboardEvent<HTMLInputElement>, cut: boolean) => {
+    if (editingRef.current) return;
+    e.preventDefault();
+    const texts: string[][] = [];
+    for (let r = rMin; r <= rMax; r++) {
+      const line: string[] = [];
+      for (let c = cMin; c <= cMax; c++) line.push(valueText(model.value(sheet, r, c)));
+      texts.push(line);
+    }
+    const text = toTsv(texts);
+    e.clipboardData.setData('text/plain', text);
+    copied.current = { text, clip: model.copyRange(sheet, selection, cut) };
+  };
+
+  const pasteIn = (e: ClipboardEvent<HTMLInputElement>) => {
+    if (editingRef.current) return;
+    e.preventDefault();
+    const text = e.clipboardData.getData('text/plain');
+    const mem = copied.current;
+    const range =
+      (mem && sameTsv(text, mem.text) ? model.pasteInternal(mem.clip, sheet, selection) : null) ??
+      model.pasteValues(sheet, selection, fromTsv(text));
+    if (!range) return;
+    select(range, 'active');
+    onEdit?.(range);
+  };
+
+  // ---- 찾기 ----
+  const matches = useMemo(() => {
+    void rev;
+    return findQuery ? findCells(model, sheet, findQuery) : [];
+  }, [model, sheet, rev, findQuery]);
+  const current = matches.findIndex((m) => m.row === selection.row && m.col === selection.col);
+
+  const openFind = () => {
+    if (findQuery === null) setFindQuery('');
+    else {
+      findRef.current?.focus();
+      findRef.current?.select();
+    }
+  };
+
+  const closeFind = () => {
+    setFindQuery(null);
+    focusEditor();
+  };
+
+  const goTo = (m: { row: number; col: number } | undefined) => {
+    if (m) select({ row: m.row, col: m.col, row2: m.row, col2: m.col }, 'active');
+  };
+
+  // 글자를 바꾸면 첫 셀로 간다.
+  const changeQuery = (q: string) => {
+    setFindQuery(q);
+    goTo(findCells(model, sheet, q)[0]);
+  };
+
+  // 활성 셀 다음(이전) 찾은 셀로, 끝에서는 처음(끝)으로 돌아간다.
+  const findNext = (dir: 1 | -1) => {
+    if (matches.length === 0) return;
+    const { row, col } = selection;
+    const after = (m: { row: number; col: number }) => m.row > row || (m.row === row && m.col > col);
+    const before = (m: { row: number; col: number }) => m.row < row || (m.row === row && m.col < col);
+    if (dir === 1) goTo(matches.find(after) ?? matches[0]);
+    else goTo(matches.filter(before).pop() ?? matches[matches.length - 1]);
+  };
+
   const ARROWS: Record<string, [number, number]> = {
     ArrowUp: [-1, 0],
     ArrowDown: [1, 0],
@@ -373,6 +472,13 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
     const arrow = ARROWS[e.key];
+    const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+    if (ctrl && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      commit();
+      openFind();
+      return;
+    }
     if (editing) {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -392,7 +498,7 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
       }
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (ctrl) {
       const k = e.key.toLowerCase();
       if (k === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -504,80 +610,97 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
   const tableWidth = ROW_HEAD_W + lefts[totalCols];
 
   return (
-    <div
-      className="grid"
-      data-testid="grid-scroll"
-      ref={scrollRef}
-      onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
-    >
-      <div className="grid-canvas" style={{ width: tableWidth }}>
-        <table className="g" style={{ width: tableWidth }} aria-rowcount={totalRows} aria-colcount={totalCols}>
-          <colgroup>
-            <col style={{ width: ROW_HEAD_W }} />
-            {cols.slice(0, frozenCols).map((c) => (
-              <col key={c} style={{ width: widths[c - 1] }} />
-            ))}
-            {leftGap > 0 && <col style={{ width: leftGap }} />}
-            {cols.slice(frozenCols).map((c) => (
-              <col key={c} style={{ width: widths[c - 1] }} />
-            ))}
-            {rightGap > 0 && <col style={{ width: rightGap }} />}
-          </colgroup>
-          <thead>
-            <tr>
-              <th className="corner" aria-hidden="true" />
-              {cols.slice(0, frozenCols).map(colHead)}
-              {leftGap > 0 && <th className="gap" aria-hidden="true" />}
-              {cols.slice(frozenCols).map(colHead)}
-              {rightGap > 0 && <th className="gap" aria-hidden="true" />}
-            </tr>
-          </thead>
-          <tbody onMouseDown={onMouseDown} onMouseOver={onMouseOver} onDoubleClick={onDoubleClick}>
-            {rows.slice(0, frozenRows).map(renderRow)}
-            {topGap > 0 && (
-              <tr className="gap-row" style={{ height: topGap }} aria-hidden="true">
-                <td colSpan={colSpan} />
-              </tr>
-            )}
-            {rows.slice(frozenRows).map(renderRow)}
-            {bottomGap > 0 && (
-              <tr className="gap-row" style={{ height: bottomGap }} aria-hidden="true">
-                <td colSpan={colSpan} />
-              </tr>
-            )}
-          </tbody>
-        </table>
-        <input
-          ref={editorRef}
-          className={editing ? 'grid-editor on' : 'grid-editor'}
-          style={editorStyle}
-          aria-label={`${colLetter(ec)}${er} 셀 편집`}
-          autoComplete="off"
-          spellCheck={false}
-          value={editing ? editing.draft : ''}
-          onChange={(e) => {
-            const draft = e.target.value;
-            const cur = editingRef.current;
-            if (cur) setEditing({ ...cur, draft });
-            else
-              setEditing({
-                sheet,
-                row: selection.row,
-                col: selection.col,
-                mode: 'enter',
-                original: editText(model.input(sheet, selection.row, selection.col)),
-                draft,
-              });
-          }}
-          onKeyDown={onKeyDown}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onBlur={commit}
+    <div className="grid-wrap">
+      {findQuery !== null && (
+        <FindBar
+          inputRef={findRef}
+          query={findQuery}
+          current={current}
+          count={matches.length}
+          onQuery={changeQuery}
+          onNext={() => findNext(1)}
+          onPrev={() => findNext(-1)}
+          onClose={closeFind}
         />
+      )}
+      <div
+        className="grid"
+        data-testid="grid-scroll"
+        ref={scrollRef}
+        onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
+      >
+        <div className="grid-canvas" style={{ width: tableWidth }}>
+          <table className="g" style={{ width: tableWidth }} aria-rowcount={totalRows} aria-colcount={totalCols}>
+            <colgroup>
+              <col style={{ width: ROW_HEAD_W }} />
+              {cols.slice(0, frozenCols).map((c) => (
+                <col key={c} style={{ width: widths[c - 1] }} />
+              ))}
+              {leftGap > 0 && <col style={{ width: leftGap }} />}
+              {cols.slice(frozenCols).map((c) => (
+                <col key={c} style={{ width: widths[c - 1] }} />
+              ))}
+              {rightGap > 0 && <col style={{ width: rightGap }} />}
+            </colgroup>
+            <thead>
+              <tr>
+                <th className="corner" aria-hidden="true" />
+                {cols.slice(0, frozenCols).map(colHead)}
+                {leftGap > 0 && <th className="gap" aria-hidden="true" />}
+                {cols.slice(frozenCols).map(colHead)}
+                {rightGap > 0 && <th className="gap" aria-hidden="true" />}
+              </tr>
+            </thead>
+            <tbody onMouseDown={onMouseDown} onMouseOver={onMouseOver} onDoubleClick={onDoubleClick}>
+              {rows.slice(0, frozenRows).map(renderRow)}
+              {topGap > 0 && (
+                <tr className="gap-row" style={{ height: topGap }} aria-hidden="true">
+                  <td colSpan={colSpan} />
+                </tr>
+              )}
+              {rows.slice(frozenRows).map(renderRow)}
+              {bottomGap > 0 && (
+                <tr className="gap-row" style={{ height: bottomGap }} aria-hidden="true">
+                  <td colSpan={colSpan} />
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <input
+            ref={editorRef}
+            className={editing ? 'grid-editor on' : 'grid-editor'}
+            style={editorStyle}
+            aria-label={`${colLetter(ec)}${er} 셀 편집`}
+            autoComplete="off"
+            spellCheck={false}
+            value={editing ? editing.draft : ''}
+            onChange={(e) => {
+              const draft = e.target.value;
+              const cur = editingRef.current;
+              if (cur) setEditing({ ...cur, draft });
+              else
+                setEditing({
+                  sheet,
+                  row: selection.row,
+                  col: selection.col,
+                  mode: 'enter',
+                  original: editText(model.input(sheet, selection.row, selection.col)),
+                  draft,
+                });
+            }}
+            onKeyDown={onKeyDown}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+            }}
+            onBlur={commit}
+            onCopy={(e) => copyOut(e, false)}
+            onCut={(e) => copyOut(e, true)}
+            onPaste={pasteIn}
+          />
+        </div>
       </div>
     </div>
   );
