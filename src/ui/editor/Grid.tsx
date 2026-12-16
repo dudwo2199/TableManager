@@ -5,6 +5,8 @@ import type { CopiedCells, TableModel } from '../../editor/model';
 import { colLetter, isFlagged } from '../../export/convert';
 import { displayText, editText, editedCell } from '../../kgtm/format';
 import type { KgtmCell } from '../../kgtm/types';
+import ColumnDialog from './ColumnDialog';
+import ContextMenu, { type MenuItem } from './ContextMenu';
 import FindBar from './FindBar';
 import './grid.css';
 
@@ -20,6 +22,7 @@ export const ROW_H = 30;
 export const HEAD_H = 26;
 export const ROW_HEAD_W = 52;
 export const DEFAULT_COL_W = 100;
+const MIN_COL_W = 30;
 const OVERSCAN_ROWS = 5;
 const OVERSCAN_COLS = 2;
 const EXTRA_ROWS = 50;
@@ -95,6 +98,8 @@ export interface GridProps {
    * 되돌리기·다시 실행·수식줄 편집 등 모든 변경을 알아야 하면 `model.subscribe`를 쓴다.
    */
   onEdit?: (range: Selection) => void;
+  /** 붙여넣기·잘라내기가 거절됐을 때 사용자에게 보일 짧은 문구(상태줄에 띄운다). */
+  onNotice?: (text: string) => void;
   /** 보이는 영역 크기(px). 없으면 스크롤 영역을 잰다(테스트·고정 크기용). */
   viewport?: { width: number; height: number };
 }
@@ -187,6 +192,7 @@ const GridRow = memo(function GridRow({ r, ctx, selFrom, selTo, activeCol }: Row
     <tr className={rowClass(r)}>
       <th
         scope="row"
+        data-row={r}
         className={headCls.join(' ')}
         style={fr ? { top } : undefined}
         title={r <= BAND_ROWS ? BAND_TITLES[r - 1] : undefined}
@@ -201,7 +207,7 @@ const GridRow = memo(function GridRow({ r, ctx, selFrom, selTo, activeCol }: Row
   );
 });
 
-export default function Grid({ model, sheet, selection, onSelect, onEdit, viewport }: GridProps) {
+export default function Grid({ model, sheet, selection, onSelect, onEdit, onNotice, viewport }: GridProps) {
   const rev = useModelRevision(model);
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLInputElement>(null);
@@ -218,7 +224,11 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
   const dragging = useRef(false);
   const reveal = useRef<'active' | 'end' | null>(null);
   // 마지막으로 복사한 것(클립보드에 넣은 글자와 모델의 복사 기록). 붙일 글자가 같으면 툴 안에서 복사한 것으로 본다.
-  const copied = useRef<{ text: string; clip: CopiedCells } | null>(null);
+  const copied = useRef<{ text: string; clip: CopiedCells; cut: boolean; sheet: number } | null>(null);
+  // 행 번호·열 머리 오른쪽 클릭 메뉴, 열 설정 창, 열 머리 경계를 끄는 중인 너비.
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [colDialog, setColDialog] = useState<number | null>(null);
+  const [dragW, setDragW] = useState<{ col: number; width: number } | null>(null);
   // 찾기 창(null이면 닫힘)과 찾는 글자.
   const [findQuery, setFindQuery] = useState<string | null>(null);
   const findRef = useRef<HTMLInputElement>(null);
@@ -255,11 +265,13 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     const totalRows = Math.max(model.rowCount(sheet) + EXTRA_ROWS, frozen.rows, BAND_ROWS);
     const totalCols = Math.max(contentCols + EXTRA_COLS, frozen.cols);
     const columns = model.columns(sheet);
-    const widths = Array.from({ length: totalCols }, (_, i) => columns[i]?.width ?? DEFAULT_COL_W);
+    const widths = Array.from({ length: totalCols }, (_, i) =>
+      dragW?.col === i + 1 ? dragW.width : (columns[i]?.width ?? DEFAULT_COL_W),
+    );
     const lefts = [0];
     for (const w of widths) lefts.push(lefts[lefts.length - 1] + w);
     return { totalRows, totalCols, contentCols, widths, lefts, frozenRows: frozen.rows, frozenCols: frozen.cols };
-  }, [model, sheet, rev]);
+  }, [model, sheet, rev, dragW]);
 
   const rowStart = Math.max(frozenRows + 1, frozenRows + 1 + Math.floor(scroll.top / ROW_H) - OVERSCAN_ROWS);
   const rowEnd = Math.min(totalRows, Math.ceil((scroll.top + vp.height - HEAD_H) / ROW_H) + OVERSCAN_ROWS);
@@ -399,7 +411,7 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     }
     const text = toTsv(texts);
     e.clipboardData.setData('text/plain', text);
-    copied.current = { text, clip: model.copyRange(sheet, selection, cut) };
+    copied.current = { text, clip: model.copyRange(sheet, selection, cut), cut, sheet };
   };
 
   const pasteIn = (e: ClipboardEvent<HTMLInputElement>) => {
@@ -408,19 +420,92 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     const text = e.clipboardData.getData('text/plain');
     const mem = copied.current;
     let range: Selection | null;
+    const internal = !!mem && sameTsv(text, mem.text) && model.ownsCopy(mem.clip);
     try {
       // 툴 안에서 복사한 것이면 붙일 수 없을 때(옮길 수 없는 잘라내기)도 값으로 바꿔 붙이지 않는다.
-      range =
-        mem && sameTsv(text, mem.text) && model.ownsCopy(mem.clip)
-          ? model.pasteInternal(mem.clip, sheet, selection)
-          : model.pasteValues(sheet, selection, fromTsv(text));
-    } catch {
+      range = internal ? model.pasteInternal(mem!.clip, sheet, selection) : model.pasteValues(sheet, selection, fromTsv(text));
+    } catch (err) {
       // 엔진이 거부했다(시트 크기를 넘는 자리 등). 모델은 바뀌지 않았다.
+      onNotice?.(`붙여넣지 못했어요: ${err instanceof Error ? err.message : String(err)}`);
       return;
+    }
+    if (!range && internal) {
+      onNotice?.(
+        mem!.cut && mem!.sheet !== sheet
+          ? '다른 시트로는 잘라내 붙일 수 없어요. 복사한 뒤 원본을 지워 주세요.'
+          : '붙여넣지 못했어요: 그 자리로는 옮길 수 없어요.',
+      );
     }
     if (!range) return;
     select(range, 'active');
     onEdit?.(range);
+  };
+
+  // ---- 행·열 메뉴, 열 너비 끌기 ----
+  const done = (ok: boolean, what: string) => {
+    if (!ok) onNotice?.(`${what}을 하지 못했어요.`);
+  };
+
+  const rowItems = (at: number, count: number): MenuItem[] => {
+    const items: MenuItem[] = [
+      { label: '위에 행 삽입', onSelect: () => done(model.insertRows(sheet, at, count), '행 삽입') },
+      { label: '아래에 행 삽입', onSelect: () => done(model.insertRows(sheet, at + count, count), '행 삽입') },
+      { label: '행 삭제', onSelect: () => done(model.deleteRows(sheet, at, count), '행 삭제') },
+      { label: '여기까지 틀 고정', onSelect: () => model.setFrozen(sheet, at + count - 1, frozenCols) },
+    ];
+    if (frozenRows > 0) items.push({ label: '틀 고정 풀기', onSelect: () => model.setFrozen(sheet, 0, frozenCols) });
+    return items;
+  };
+
+  const colItems = (at: number, count: number, clicked: number): MenuItem[] => {
+    const items: MenuItem[] = [
+      { label: '왼쪽에 열 삽입', onSelect: () => done(model.insertCols(sheet, at, count), '열 삽입') },
+      { label: '오른쪽에 열 삽입', onSelect: () => done(model.insertCols(sheet, at + count, count), '열 삽입') },
+      { label: '열 삭제', onSelect: () => done(model.deleteCols(sheet, at, count), '열 삭제') },
+      { label: '열 설정…', onSelect: () => setColDialog(clicked) },
+      { label: '여기까지 틀 고정', onSelect: () => model.setFrozen(sheet, frozenRows, at + count - 1) },
+    ];
+    if (frozenCols > 0) items.push({ label: '틀 고정 풀기', onSelect: () => model.setFrozen(sheet, frozenRows, 0) });
+    return items;
+  };
+
+  const onHeaderMenu = (e: MouseEvent) => {
+    const th = (e.target as HTMLElement).closest<HTMLElement>('th[data-row], th[data-col]');
+    if (!th) return;
+    e.preventDefault();
+    commit();
+    let items: MenuItem[];
+    if (th.dataset.row !== undefined) {
+      const r = Number(th.dataset.row);
+      const whole = cMin === 1 && cMax >= totalCols && r >= rMin && r <= rMax;
+      if (!whole) select({ row: r, col: 1, row2: r, col2: totalCols }, null);
+      items = whole ? rowItems(rMin, rMax - rMin + 1) : rowItems(r, 1);
+    } else {
+      const c = Number(th.dataset.col);
+      const whole = rMin === 1 && rMax >= totalRows && c >= cMin && c <= cMax;
+      if (!whole) select({ row: 1, col: c, row2: totalRows, col2: c }, null);
+      items = whole ? colItems(cMin, cMax - cMin + 1, c) : colItems(c, 1, c);
+    }
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  const startResize = (e: MouseEvent, c: number) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = widths[c - 1];
+    const widthAt = (x: number) => Math.max(MIN_COL_W, Math.round(startW + x - startX));
+    const move = (ev: globalThis.MouseEvent) => setDragW({ col: c, width: widthAt(ev.clientX) });
+    const up = (ev: globalThis.MouseEvent) => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      setDragW(null);
+      const w = widthAt(ev.clientX);
+      if (w !== startW) model.setColumn(sheet, c, { width: w });
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
   };
 
   // ---- 찾기 ----
@@ -596,8 +681,19 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
     if (c <= frozenCols) cls.push('fc');
     if (c >= cMin && c <= cMax) cls.push('on');
     return (
-      <th key={c} scope="col" className={cls.join(' ')} style={c <= frozenCols ? { left: stickyLeft(c) } : undefined}>
+      <th
+        key={c}
+        scope="col"
+        data-col={c}
+        className={cls.join(' ')}
+        style={c <= frozenCols ? { left: stickyLeft(c) } : undefined}
+      >
         {colLetter(c)}
+        <span
+          className="col-resize"
+          aria-hidden="true"
+          onMouseDown={(e) => startResize(e, c)}
+        />
       </th>
     );
   };
@@ -630,6 +726,29 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
           onClose={closeFind}
         />
       )}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menu.items}
+          onClose={() => {
+            setMenu(null);
+            focusEditor();
+          }}
+        />
+      )}
+      {colDialog !== null && (
+        <ColumnDialog
+          model={model}
+          sheet={sheet}
+          col={colDialog}
+          defaultWidth={DEFAULT_COL_W}
+          onClose={() => {
+            setColDialog(null);
+            focusEditor();
+          }}
+        />
+      )}
       <div
         className="grid"
         data-testid="grid-scroll"
@@ -637,7 +756,13 @@ export default function Grid({ model, sheet, selection, onSelect, onEdit, viewpo
         onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
       >
         <div className="grid-canvas" style={{ width: tableWidth }}>
-          <table className="g" style={{ width: tableWidth }} aria-rowcount={totalRows} aria-colcount={totalCols}>
+          <table
+            className="g"
+            style={{ width: tableWidth }}
+            aria-rowcount={totalRows}
+            aria-colcount={totalCols}
+            onContextMenu={onHeaderMenu}
+          >
             <colgroup>
               <col style={{ width: ROW_HEAD_W }} />
               {cols.slice(0, frozenCols).map((c) => (

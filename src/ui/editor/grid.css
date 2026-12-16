@@ -317,3 +317,217 @@
   opacity: 0.4;
   cursor: default;
 }
+
+/* 열 머리 경계(너비 끌기) */
+.col-resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  z-index: 1;
+  cursor: col-resize;
+}
+
+.col-resize:hover {
+  background: var(--accent);
+  opacity: 0.5;
+}
+
+/* 오른쪽 클릭 메뉴 */
+.ctx-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 168px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--sub);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+}
+
+.ctx-item {
+  padding: 7px 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.ctx-item:hover:not(:disabled),
+.ctx-item:focus-visible {
+  background: var(--btn);
+  outline: none;
+}
+
+.ctx-item:disabled {
+  color: var(--dim);
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 열 설정 창 */
+.dlg-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 45%);
+}
+
+.dlg {
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: var(--sub);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+}
+
+.dlg-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.dlg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.dlg-row > span {
+  width: 76px;
+  color: var(--dim);
+}
+
+.dlg-row input,
+.dlg-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+}
+
+.dlg-row input:disabled {
+  opacity: 0.5;
+}
+
+.dlg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 시트 탭과 상태줄(시안 하단 띠) */
+.sheet-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  background: var(--sub);
+}
+
+.sheet-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 auto;
+}
+
+.tab,
+.tab-add {
+  background: none;
+  border: 0;
+  border-top: 2px solid transparent;
+  color: var(--dim);
+  padding: 9px 16px;
+}
+
+.tab.on {
+  background: var(--panel);
+  border-top-color: var(--accent);
+  color: #fff;
+}
+
+.tab-add {
+  padding: 9px 12px;
+}
+
+.tab-note {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.tab.renaming {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+}
+
+.tab-input {
+  width: 140px;
+  padding: 4px 6px;
+  background: var(--sub);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+}
+
+.tab-error {
+  color: var(--fail);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.status-bar p {
+  margin: 0;
+}
+
+.st-item,
+.st-sep {
+  color: var(--dim);
+}
+
+.st-ok {
+  color: var(--ok);
+}
+
+.st-err {
+  padding: 2px 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--fail);
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.st-notice {
+  margin-right: 12px;
+  color: var(--accent);
+}
