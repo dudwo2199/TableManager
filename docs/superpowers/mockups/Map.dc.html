@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>TableManager 맵 편집 화면</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#181B22}
+button{font:inherit;cursor:pointer}
+.cell{width:34px;height:34px;box-sizing:border-box;border-right:1px solid rgba(0,0,0,.35);border-bottom:1px solid rgba(0,0,0,.35)}
+.hd{color:#7F8798;font-size:11px;display:flex;align-items:center;justify-content:center}
+</style>
+</helmet>
+<div style="min-height: 860px; display: flex; flex-direction: column; background: #181B22; color: #E6E8EE; font-family: 'IBM Plex Sans KR', sans-serif; font-size: 14px">
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 10px 20px; border-bottom: 1px solid #2C313D; background: #1C2028">
+    <h1 style="margin: 0; font-size: 15px; font-weight: 700">TableManager</h1>
+    <nav aria-label="메뉴" style="display: flex; gap: 2px; flex: 1 1 auto">
+      <button style="background: none; border: 0; color: #C4C9D4; padding: 8px 12px">파일</button>
+      <button style="background: none; border: 0; color: #C4C9D4; padding: 8px 12px">편집</button>
+      <button style="background: none; border: 0; color: #C4C9D4; padding: 8px 12px">맵</button>
+      <button style="background: none; border: 0; color: #C4C9D4; padding: 8px 12px">도움말</button>
+    </nav>
+    <button style="background: #272C37; border: 1px solid #353B49; color: #E6E8EE; padding: 8px 16px; border-radius: 6px">저장</button>
+  </header>
+
+  <div style="display: flex; flex-wrap: wrap; flex: 1 1 auto">
+
+    <aside style="flex: 1 1 220px; max-width: 250px; border-right: 1px solid #2C313D; background: #1C2028; padding: 18px 12px; display: flex; flex-direction: column; gap: 18px; box-sizing: border-box">
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <p style="margin: 0 0 6px; padding: 0 8px; font-size: 12px; color: #9AA1B2">테이블</p>
+        <button style="text-align: left; background: none; border: 0; color: #C4C9D4; padding: 8px 10px">PL_CHARACTER</button>
+        <button style="text-align: left; background: none; border: 0; color: #C4C9D4; padding: 8px 10px">PL_STAGE</button>
+        <button style="text-align: left; background: none; border: 0; color: #C4C9D4; padding: 8px 10px">TILE_SET</button>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <p style="margin: 0 0 6px; padding: 0 8px; font-size: 12px; color: #9AA1B2">맵</p>
+        <button style="text-align: left; background: #2A303C; border: 0; color: #FFFFFF; padding: 8px 10px; border-radius: 6px">STAGE_1001</button>
+        <button style="text-align: left; background: none; border: 0; color: #C4C9D4; padding: 8px 10px">STAGE_1002</button>
+        <button style="text-align: left; background: none; border: 0; color: #C4C9D4; padding: 8px 10px">STAGE_1003</button>
+      </div>
+    </aside>
+
+    <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 16px; border-bottom: 1px solid #2C313D; background: #1C2028">
+        <div role="toolbar" aria-label="도구" style="display: flex; gap: 2px; background: #20242D; border-radius: 8px; padding: 3px">
+          <button aria-pressed="true" style="background: #F0B44C; color: #1A1406; border: 0; padding: 6px 12px; border-radius: 6px; font-weight: 600">붓</button>
+          <button aria-pressed="false" style="background: none; color: #C4C9D4; border: 0; padding: 6px 12px; border-radius: 6px">사각형</button>
+          <button aria-pressed="false" style="background: none; color: #C4C9D4; border: 0; padding: 6px 12px; border-radius: 6px">채우기</button>
+          <button aria-pressed="false" style="background: none; color: #C4C9D4; border: 0; padding: 6px 12px; border-radius: 6px">스포이드</button>
+          <button aria-pressed="false" style="background: none; color: #C4C9D4; border: 0; padding: 6px 12px; border-radius: 6px">지우개</button>
+        </div>
+        <label style="display: flex; align-items: center; gap: 8px; color: #C4C9D4; font-size: 13px"><input type="checkbox" checked style="accent-color: #F0B44C"> 번호 보기</label>
+        <p style="margin: 0 0 0 auto; font-size: 13px; color: #9AA1B2">크기 20 × 12</p>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; flex: 1 1 auto">
+        <div style="flex: 999 1 520px; min-width: 0; overflow: auto; padding: 20px; background: #14161C">
+          <div style="display: inline-grid; grid-template-columns: 28px repeat(20, 34px); border-top: 1px solid #2C313D; border-left: 1px solid #2C313D">
+            <div class="hd" style="height: 24px"></div>
+            <sc-for list="{{ cols }}" as="c" hint-placeholder-count="20">
+              <div class="hd" style="height: 24px">{{ c }}</div>
+            </sc-for>
+            <sc-for list="{{ rows }}" as="row" hint-placeholder-count="12">
+              <div class="hd">{{ row.n }}</div>
+              <sc-for list="{{ row.cells }}" as="cell" hint-placeholder-count="20">
+                <div class="cell" title="{{ cell.tip }}" style="{{ cell.style }}">{{ cell.label }}</div>
+              </sc-for>
+            </sc-for>
+          </div>
+          <p style="margin: 14px 0 0; font-size: 13px; color: #9AA1B2">G5 칸: 그림자 (2). 빈칸은 0으로 저장돼요.</p>
+        </div>
+
+        <aside style="flex: 1 1 230px; max-width: 280px; border-left: 1px solid #2C313D; background: #1C2028; padding: 16px; display: flex; flex-direction: column; gap: 20px; box-sizing: border-box">
+          <div>
+            <p style="margin: 0 0 4px; font-size: 12px; color: #9AA1B2">레이어</p>
+            <button style="display: block; width: 100%; text-align: left; background: #2A303C; border: 0; color: #FFFFFF; padding: 8px 10px; border-radius: 6px">ground</button>
+            <button style="display: block; width: 100%; text-align: left; background: none; border: 0; color: #C4C9D4; padding: 8px 10px">object</button>
+          </div>
+          <div>
+            <p style="margin: 0 0 4px; font-size: 12px; color: #9AA1B2">팔레트 (TILE_SET 테이블)</p>
+            <sc-for list="{{ palette }}" as="t" hint-placeholder-count="5">
+              <button style="{{ t.row }}">
+                <span aria-hidden="true" style="{{ t.swatch }}"></span>
+                <span style="flex: 1 1 auto; text-align: left">{{ t.name }}</span>
+                <span style="color: #9AA1B2; font-size: 12px">{{ t.id }}</span>
+              </button>
+            </sc-for>
+          </div>
+          <a href="#" style="font-size: 13px; color: #7CC4D8">TILE_SET 테이블 열기</a>
+        </aside>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+  const T = [
+    { id: 0, name: '빈칸', color: '#1E2129' },
+    { id: 1, name: '바닥', color: '#5A6070' },
+    { id: 2, name: '그림자', color: '#2B3A66' },
+    { id: 3, name: '빛', color: '#F0B44C' },
+    { id: 4, name: '목표', color: '#6FBF8A' },
+  ];
+  const m = [];
+  for (let y = 0; y < 12; y++) { m.push(new Array(20).fill(0)); }
+  for (let y = 2; y < 10; y++) for (let x = 2; x < 18; x++) m[y][x] = 1;
+  for (let y = 4; y < 8; y++) for (let x = 6; x < 10; x++) m[y][x] = 2;
+  for (let y = 3; y < 6; y++) for (let x = 12; x < 15; x++) m[y][x] = 2;
+  m[8][3] = 3; m[3][16] = 4; m[6][11] = 0; m[6][12] = 0;
+  const cols = 'ABCDEFGHIJKLMNOPQRST'.split('');
+  const rows = m.map((r, y) => ({
+    n: y + 1,
+    cells: r.map((v, x) => {
+      const t = T[v];
+      const sel = (y === 4 && x === 6) ? 'outline: 2px solid #FFFFFF; outline-offset: -2px;' : '';
+      const fg = v === 3 || v === 4 ? '#1A1406' : 'rgba(255,255,255,.55)';
+      return {
+        tip: cols[x] + (y + 1) + ': ' + t.name + ' (' + v + ')',
+        label: v === 0 ? '' : String(v),
+        style: 'background:' + t.color + ';color:' + fg + ';font-size:11px;display:flex;align-items:center;justify-content:center;' + sel,
+      };
+    }),
+  }));
+  const palette = T.map((t) => ({
+    id: t.id, name: t.name,
+    swatch: 'width:22px;height:22px;border-radius:4px;flex:none;background:' + t.color + ';border:1px solid #3A4152',
+    row: 'display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:6px;padding:7px 8px;color:#E6E8EE;' + (t.id === 2 ? 'background:#2A303C;box-shadow:inset 0 0 0 1px #F0B44C' : 'background:none'),
+  }));
+  return { cols, rows, palette };
+}
+}
+</script>
+</body>
+</html>

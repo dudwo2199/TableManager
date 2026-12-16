@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>TableManager 편집 화면</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#181B22}
+button{font:inherit;cursor:pointer}
+.g{border-collapse:separate;border-spacing:0;overflow:clip;font-variant-numeric:tabular-nums;font-size:13px}
+.g th,.g td{border-right:1px solid #2C313D;border-bottom:1px solid #2C313D;padding:0 10px;height:30px;white-space:nowrap;text-align:left}
+.g thead th{background:#1C2028;color:#7F8798;font-weight:500;font-size:12px;height:26px;position:sticky;top:0}
+.g tbody th{background:#1C2028;color:#7F8798;font-weight:500;font-size:12px;text-align:right;padding-right:8px}
+.g tr.band td{background:#1E222B}
+.g tr.band4 td{border-bottom:2px solid #3A4152}
+.g td.lit{box-shadow:inset 0 2px 0 #F0B44C}
+.g td.dim{color:#666E80}
+a{color:#7CC4D8}
+</style>
+</helmet>
+<div style="min-height: 860px; display: flex; flex-direction: column; background: #181B22; color: #E6E8EE; font-family: 'IBM Plex Sans KR', sans-serif; font-size: 14px">
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 10px 20px; border-bottom: 1px solid #2C313D; background: #1C2028">
+    <h1 style="margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em">TableManager</h1>
+    <nav aria-label="메뉴" style="display: flex; gap: 2px; flex: 1 1 auto">
+      <button style="background: none; border: 0; color: #C4C9D4; padding: 8px 12px; border-radius: 6px">파일</button>
+      <button style="background: none; border: 0; color: #C4C9D4; padding: 8px 12px; border-radius: 6px">편집</button>
+      <button style="background: none; border: 0; color: #C4C9D4; padding: 8px 12px; border-radius: 6px">시트</button>
+      <button style="background: none; border: 0; color: #C4C9D4; padding: 8px 12px; border-radius: 6px">도움말</button>
+    </nav>
+    <div style="display: flex; gap: 8px">
+      <button style="background: #272C37; border: 1px solid #353B49; color: #E6E8EE; padding: 8px 16px; border-radius: 6px">저장</button>
+      <button style="background: #F0B44C; border: 0; color: #1A1406; font-weight: 600; padding: 8px 16px; border-radius: 6px">내보내기</button>
+    </div>
+  </header>
+
+  <div style="display: flex; flex-wrap: wrap; flex: 1 1 auto; min-height: 0">
+
+    <aside style="flex: 1 1 220px; max-width: 260px; border-right: 1px solid #2C313D; background: #1C2028; padding: 18px 12px; display: flex; flex-direction: column; gap: 18px; box-sizing: border-box">
+      <div style="padding: 0 8px">
+        <p style="margin: 0; font-size: 12px; color: #9AA1B2">작업 폴더</p>
+        <p style="margin: 4px 0 0; font-weight: 600">ParadoxLight / GameData</p>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <p style="margin: 0 0 6px; padding: 0 8px; font-size: 12px; color: #9AA1B2">테이블</p>
+        <button style="display: flex; justify-content: space-between; align-items: center; text-align: left; background: #2A303C; border: 0; color: #FFFFFF; padding: 9px 10px; border-radius: 6px">
+          <span>PL_CHARACTER</span>
+          <span aria-label="저장 안 한 변경" style="width: 8px; height: 8px; border-radius: 50%; background: #F0B44C"></span>
+        </button>
+        <button style="text-align: left; background: none; border: 0; color: #C4C9D4; padding: 9px 10px; border-radius: 6px">PL_STAGE</button>
+      </div>
+      <div style="margin-top: auto; display: flex; flex-direction: column; gap: 6px">
+        <button style="background: none; border: 1px dashed #3A4152; color: #C4C9D4; padding: 9px 10px; border-radius: 6px; text-align: left">새 테이블</button>
+        <button style="background: none; border: 1px dashed #3A4152; color: #C4C9D4; padding: 9px 10px; border-radius: 6px; text-align: left">엑셀에서 가져오기</button>
+      </div>
+    </aside>
+
+    <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+      <div style="display: flex; align-items: stretch; border-bottom: 1px solid #2C313D; background: #1C2028">
+        <label for="namebox" style="position: absolute; width: 1px; height: 1px; overflow: hidden">셀 주소</label>
+        <input id="namebox" value="A6" style="width: 72px; box-sizing: border-box; background: #20242D; border: 0; border-right: 1px solid #2C313D; color: #E6E8EE; font: 500 13px 'IBM Plex Mono', monospace; text-align: center">
+        <span aria-hidden="true" style="display: flex; align-items: center; padding: 0 12px; color: #7CC4D8; font: italic 500 13px 'IBM Plex Mono', monospace">fx</span>
+        <label for="formula" style="position: absolute; width: 1px; height: 1px; overflow: hidden">수식</label>
+        <input id="formula" value="=100+E6" style="flex: 1 1 auto; min-width: 0; background: transparent; border: 0; color: #7CC4D8; font: 400 14px 'IBM Plex Mono', monospace; padding: 10px 4px">
+        <span style="display: flex; align-items: center; padding: 0 16px; color: #9AA1B2; font-size: 13px">결과 101</span>
+      </div>
+
+      <div style="flex: 1 1 auto; overflow: auto; background: #20242D">
+        <table class="g" style="width: 100%; min-width: 1100px">
+          <thead>
+            <tr>
+              <th scope="col" style="width: 3%"><br></th>
+              <th scope="col" style="width: 7%; color: #F0B44C">A</th>
+              <th scope="col" style="width: 13%; color: #F0B44C">B</th>
+              <th scope="col" style="width: 13%; color: #F0B44C">C</th>
+              <th scope="col" style="width: 9%; color: #F0B44C">D</th>
+              <th scope="col" style="width: 7%; color: #F0B44C">E</th>
+              <th scope="col" style="width: 9%">F</th>
+              <th scope="col" style="width: 9%; color: #F0B44C">G</th>
+              <th scope="col" style="width: 10%; color: #F0B44C">H</th>
+              <th scope="col" style="width: 8%; color: #F0B44C">I</th>
+              <th scope="col" style="width: 12%">J</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="band">
+              <th scope="row" title="출력 여부">1</th>
+              <td class="lit" style="color: #F0B44C">● 출력</td>
+              <td class="lit" style="color: #F0B44C">● 출력</td>
+              <td class="lit" style="color: #F0B44C">● 출력</td>
+              <td class="lit" style="color: #F0B44C">● 출력</td>
+              <td class="lit" style="color: #F0B44C">● 출력</td>
+              <td class="dim">○ 안 함</td>
+              <td class="lit" style="color: #F0B44C">● 출력</td>
+              <td class="lit" style="color: #F0B44C">● 출력</td>
+              <td class="lit" style="color: #F0B44C">● 출력</td>
+              <td class="dim">○ 안 함</td>
+            </tr>
+            <tr class="band">
+              <th scope="row" title="예약">2</th>
+              <td><br></td><td><br></td><td><br></td><td><br></td><td><br></td><td class="dim"><br></td><td><br></td><td><br></td><td><br></td><td class="dim"><br></td>
+            </tr>
+            <tr class="band">
+              <th scope="row" title="설명">3</th>
+              <td style="color: #B5BBC8">캐릭터 번호</td>
+              <td style="color: #B5BBC8">이름 로컬라이즈 키</td>
+              <td style="color: #B5BBC8">설명 로컬라이즈 키</td>
+              <td style="color: #B5BBC8">3D 모델 프리팹</td>
+              <td style="color: #B5BBC8">능력</td>
+              <td class="dim">능력</td>
+              <td style="color: #B5BBC8">능력 수치</td>
+              <td style="color: #B5BBC8">획득 조건</td>
+              <td style="color: #B5BBC8">로비 표시 순서</td>
+              <td class="dim">메모</td>
+            </tr>
+            <tr class="band band4">
+              <th scope="row" title="필드명">4</th>
+              <td style="font-weight: 600">iID</td>
+              <td style="font-weight: 600">nameKey</td>
+              <td style="font-weight: 600">descKey</td>
+              <td style="font-weight: 600">prefab</td>
+              <td style="font-weight: 600">ability</td>
+              <td class="dim"><br></td>
+              <td style="font-weight: 600">abilityValue</td>
+              <td style="font-weight: 600">requireStageID</td>
+              <td style="font-weight: 600">order</td>
+              <td class="dim"><br></td>
+            </tr>
+            <tr>
+              <th scope="row">5</th>
+              <td style="color: #7CC4D8">100</td><td style="color: #7CC4D8">KEY_HERO_NAME_100</td><td style="color: #7CC4D8">KEY_HERO_DESC_100</td><td style="color: #7CC4D8">HERO_100</td><td>0</td><td class="dim">None</td><td>0</td><td>0</td><td>1</td><td class="dim">기본 주인공</td>
+            </tr>
+            <tr>
+              <th scope="row" style="color: #E6E8EE">6</th>
+              <td style="color: #7CC4D8; outline: 2px solid #7CC4D8; outline-offset: -2px; background: #243341">101</td><td style="color: #7CC4D8">KEY_HERO_NAME_101</td><td style="color: #7CC4D8">KEY_HERO_DESC_101</td><td style="color: #7CC4D8">HERO_101</td><td>1</td><td class="dim">LightStep</td><td>1</td><td>1003</td><td>2</td><td class="dim">빛 아이: 옆 그림자 N칸 통과</td>
+            </tr>
+            <tr>
+              <th scope="row">7</th>
+              <td style="color: #7CC4D8">102</td><td style="color: #7CC4D8">KEY_HERO_NAME_102</td><td style="color: #7CC4D8">KEY_HERO_DESC_102</td><td style="color: #7CC4D8">HERO_102</td><td>2</td><td class="dim">ShadowWarp</td><td>0</td><td>1005</td><td>3</td><td class="dim">그림자 아이: 순간이동</td>
+            </tr>
+            <tr>
+              <th scope="row">8</th>
+              <td><br></td><td><br></td><td><br></td><td><br></td><td><br></td><td class="dim"><br></td><td><br></td><td><br></td><td><br></td><td class="dim"><br></td>
+            </tr>
+            <tr>
+              <th scope="row">9</th>
+              <td><br></td><td><br></td><td><br></td><td><br></td><td><br></td><td class="dim"><br></td><td><br></td><td><br></td><td><br></td><td class="dim"><br></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-top: 1px solid #2C313D; background: #1C2028; padding: 0 12px">
+        <div role="tablist" aria-label="시트" style="display: flex; gap: 2px; flex: 1 1 auto">
+          <button role="tab" aria-selected="true" style="background: #20242D; border: 0; border-top: 2px solid #F0B44C; color: #FFFFFF; padding: 9px 16px">PL_CHARACTER</button>
+          <button role="tab" aria-selected="false" style="background: none; border: 0; border-top: 2px solid transparent; color: #9AA1B2; padding: 9px 16px">def <span style="font-size: 12px; color: #9AA1B2">(내보내지 않음)</span></button>
+          <button aria-label="시트 추가" style="background: none; border: 0; color: #9AA1B2; padding: 9px 12px">+</button>
+        </div>
+        <p style="margin: 0; font-size: 12px; color: #9AA1B2">출력 열 7개</p>
+        <p style="margin: 0; font-size: 12px; color: #9AA1B2">데이터 3행</p>
+        <p style="margin: 0; font-size: 12px; color: #8FD19E">오류 없음</p>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
