@@ -38,6 +38,17 @@ describe('buildImportReport', () => {
     const cached = [gridSheet('S', [[], [], [], [], [], [], [null, 3]])];
     const r = buildImportReport(doc, cached);
     expect(r.mismatches).toEqual([{ sheet: 'S', cell: 'B7', excel: '3', engine: '4' }]);
-    expect(r.unsupported).toEqual([{ name: 'NOSUCHFN', cells: ['B2', 'B3'] }]);
+    expect(r.unsupported).toEqual([{ name: 'NOSUCHFN', cells: ['S!B2', 'S!B3'] }]);
+  });
+
+  it('시트가 둘이면 시트 이름을 붙여 구분한다', () => {
+    const sheet = (name: string, rows: KgtmDoc['sheets'][0]['rows']) => ({ name, columns: [], frozen: { rows: 0, cols: 0 }, rows });
+    const doc: KgtmDoc = {
+      format: 'tablemanager-table',
+      version: 1,
+      sheets: [sheet('시트 A', [[null, '=NOSUCHFN(1)']]), sheet('B', [['=NOSUCHFN(2)']])],
+    };
+    const r = buildImportReport(doc, [gridSheet('시트 A', []), gridSheet('B', [])]);
+    expect(r.unsupported).toEqual([{ name: 'NOSUCHFN', cells: ['시트 A!B1', 'B!A1'] }]);
   });
 });

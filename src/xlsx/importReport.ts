@@ -51,7 +51,7 @@ export function buildImportReport(doc: KgtmDoc, cached: SheetData[]): ImportRepo
         const names = unsupportedFunctions(f);
         for (const name of names) {
           const cells = unsupported.get(name) ?? [];
-          cells.push(addr);
+          cells.push(`${sheet.name}!${addr}`);
           unsupported.set(name, cells);
         }
         // 엔진이 모르는 함수를 쓴 셀은 미지원으로만 알리고 값 비교는 하지 않는다.
