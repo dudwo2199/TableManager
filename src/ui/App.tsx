@@ -164,7 +164,7 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
   };
   const assetsWarning =
     assetsHandle !== null && assetsHandle.name !== 'Assets'
-      ? `고른 폴더 이름이 Assets가 아니에요: ${assetsHandle.name}`
+      ? `고른 폴더(${assetsHandle.name})가 Assets가 아니에요. Unity 프로젝트의 Assets 폴더를 다시 골라 주세요.`
       : '';
 
   return (

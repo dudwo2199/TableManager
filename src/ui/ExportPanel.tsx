@@ -127,6 +127,11 @@ export default function ExportPanel({ workspace, assets, assetsWarning, onRunnin
                       Unity 에셋 폴더 고르기
                     </button>
                   ) : null}
+                  {(assets.ready || assets.needsPermission) && (
+                    <button type="button" className="btn" disabled={running} onClick={onPickAssets}>
+                      Unity 에셋 폴더 바꾸기
+                    </button>
+                  )}
                   {assetsWarning !== '' && <p className="error-text">{assetsWarning}</p>}
                 </>
               )}

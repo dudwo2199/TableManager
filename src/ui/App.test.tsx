@@ -260,9 +260,31 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App deps={deps} />);
     await user.click(await screen.findByRole('button', { name: 'Unity 에셋 폴더 고르기' }));
-    expect(await screen.findByText('고른 폴더 이름이 Assets가 아니에요: Other')).toBeTruthy();
+    expect(
+      await screen.findByText('고른 폴더(Other)가 Assets가 아니에요. Unity 프로젝트의 Assets 폴더를 다시 골라 주세요.'),
+    ).toBeTruthy();
     expect(deps.saveHandle).toHaveBeenCalledWith('assets', expect.objectContaining({ name: 'Other' }));
     expect(screen.queryByRole('button', { name: 'Unity 에셋 폴더 고르기' })).toBeNull();
+  });
+
+  it('고른 에셋 폴더를 [Unity 에셋 폴더 바꾸기]로 다시 고를 수 있다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
+    deps.pickDirectory.mockResolvedValueOnce(handle('TableDataJ')).mockResolvedValueOnce(handle('Assets'));
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    await user.click(await screen.findByRole('button', { name: 'Unity 에셋 폴더 고르기' }));
+    await screen.findByText(/고른 폴더\(TableDataJ\)가 Assets가 아니에요/);
+    await user.click(screen.getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' }));
+    await waitFor(() => expect(screen.queryByText(/Assets가 아니에요/)).toBeNull());
+    expect(deps.saveHandle).toHaveBeenLastCalledWith('assets', expect.objectContaining({ name: 'Assets' }));
+  });
+
+  it('에셋 폴더 권한이 풀린 상태에서도 [Unity 에셋 폴더 바꾸기]가 보인다', async () => {
+    const perms = new Map<FileSystemDirectoryHandle, Permission>([[ASSETS_HANDLE, 'prompt']]);
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE }, perms });
+    render(<App deps={deps} />);
+    expect(await screen.findByRole('button', { name: 'Unity 에셋 폴더 권한 다시 허락' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' })).toBeTruthy();
   });
 
   it('이름이 Assets인 폴더에는 경고가 없다', async () => {
