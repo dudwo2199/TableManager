@@ -10,7 +10,9 @@ import {
   workspaceFs as realWorkspaceFs,
   type Workspace,
 } from '../platform/workspace';
+import { openFolder as realOpenFolder, type OpenedFolder } from '../platform/project';
 import ExportPanel, { type AssetsState, type RunOutcome } from './ExportPanel';
+import ImportDialog, { defaultImportDeps, type ImportDeps } from './ImportDialog';
 
 export interface AppDeps {
   fsAccessSupported: typeof realSupported;
@@ -20,6 +22,8 @@ export interface AppDeps {
   permissionOf: typeof realPermissionOf;
   requestPermission: typeof realRequest;
   openWorkspace: typeof realOpen;
+  openFolder: typeof realOpenFolder;
+  importDeps: ImportDeps;
   workspaceFs: typeof realWorkspaceFs;
   exportAll: typeof realExportAll;
 }
@@ -37,6 +41,8 @@ const defaultDeps: AppDeps = {
   permissionOf: realPermissionOf,
   requestPermission: realRequest,
   openWorkspace: realOpen,
+  openFolder: realOpenFolder,
+  importDeps: defaultImportDeps,
   workspaceFs: realWorkspaceFs,
   exportAll: realExportAll,
 };
@@ -46,7 +52,8 @@ type View =
   | { kind: 'unsupported' }
   | { kind: 'pick'; error: string }
   | { kind: 'regrant'; handle: FileSystemDirectoryHandle; error: string }
-  | { kind: 'ready'; ws: Workspace; revision: number };
+  | { kind: 'ready'; ws: Workspace; revision: number }
+  | { kind: 'folder'; folder: OpenedFolder; importing: boolean; revision: number };
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -78,9 +85,14 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
   const open = useCallback(
     async (root: FileSystemDirectoryHandle) => {
       try {
-        const ws = await deps.openWorkspace(root);
+        const folder = await deps.openFolder(root);
         await loadAssets();
-        setView((v) => ({ kind: 'ready', ws, revision: (v.kind === 'ready' ? v.revision : 0) + 1 }));
+        setView((v) => ({
+          kind: 'folder',
+          folder,
+          importing: false,
+          revision: (v.kind === 'folder' || v.kind === 'ready' ? v.revision : 0) + 1,
+        }));
       } catch (e) {
         setView({ kind: 'pick', error: errText(e) });
       }
@@ -171,7 +183,7 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
     <div className="app">
       <header className="app-head">
         <h1>TableManager</h1>
-        {view.kind === 'ready' && (
+        {(view.kind === 'ready' || view.kind === 'folder') && (
           <button type="button" className="btn" disabled={running} onClick={() => void pickWorkspace()}>
             작업 폴더 바꾸기
           </button>
@@ -195,6 +207,35 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
               권한 다시 허락
             </button>
           </div>
+        )}
+        {view.kind === 'folder' && view.folder.kind === 'legacy' && (
+          <ImportDialog
+            key={view.revision}
+            folder={view.folder}
+            deps={deps.importDeps}
+            onDone={() => void open(view.folder.root)}
+          />
+        )}
+        {view.kind === 'folder' && view.folder.kind === 'project' && !view.importing && (
+          <div className="center">
+            <h2 className="panel-title">{view.folder.root.name}</h2>
+            <p className="note">{`테이블 ${view.folder.settings.tables.length}개`}</p>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setView({ ...view, importing: true })}
+            >
+              엑셀에서 가져오기
+            </button>
+          </div>
+        )}
+        {view.kind === 'folder' && view.folder.kind === 'project' && view.importing && (
+          <ImportDialog
+            key={view.revision}
+            folder={view.folder}
+            deps={deps.importDeps}
+            onDone={() => void open(view.folder.root)}
+          />
         )}
         {view.kind === 'ready' && (
           <ExportPanel

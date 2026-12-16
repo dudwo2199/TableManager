@@ -296,3 +296,40 @@ input[type='checkbox'] {
   padding: 14px 22px;
   border-top: 1px solid var(--line);
 }
+
+.panel-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.report-table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.report-table th,
+.report-table td {
+  text-align: left;
+  padding: 4px 10px 4px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.report-table th {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.report-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
