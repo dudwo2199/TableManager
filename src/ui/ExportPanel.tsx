@@ -11,24 +11,29 @@ export interface AssetsState {
 
 export interface RunOutcome {
   results: ExportResult[];
-  copied: boolean;
 }
+
+/** 실행을 시작할 때 정해진다: 복사됨 / 에셋 폴더가 없어 건너뜀 / 복사 위치 없음. */
+type CopyState = 'done' | 'skipped-no-assets' | 'not-configured';
 
 interface Props {
   workspace: Workspace;
   assets: AssetsState;
+  /** 고른 에셋 폴더에 대한 경고. 없으면 빈 문자열. */
+  assetsWarning: string;
+  onRunningChange(running: boolean): void;
   onPickAssets(): void;
   onRegrantAssets(): void;
   onRun(names: string[], onProgress: (p: Progress) => void): Promise<RunOutcome>;
 }
 
-export default function ExportPanel({ workspace, assets, onPickAssets, onRegrantAssets, onRun }: Props) {
+export default function ExportPanel({ workspace, assets, assetsWarning, onRunningChange, onPickAssets, onRegrantAssets, onRun }: Props) {
   const tables = workspace.tables;
   const [selected, setSelected] = useState<Set<string>>(() => new Set(tables));
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState('');
   const [results, setResults] = useState<ExportResult[]>([]);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<CopyState>('not-configured');
   const [total, setTotal] = useState(0);
   const [doneCount, setDoneCount] = useState(0);
 
@@ -57,7 +62,9 @@ export default function ExportPanel({ workspace, assets, onPickAssets, onRegrant
     setResults([]);
     setTotal(names.length);
     setDoneCount(0);
+    setCopyState(workspace.copyDir === null ? 'not-configured' : assets.ready ? 'done' : 'skipped-no-assets');
     setRunning(true);
+    onRunningChange(true);
     try {
       const outcome = await onRun(names, (p) => {
         if (p.type === 'done') {
@@ -65,13 +72,13 @@ export default function ExportPanel({ workspace, assets, onPickAssets, onRegrant
           setResults((prev) => [...prev, p.result]);
         }
       });
-      setCopied(outcome.copied);
       setResults(outcome.results);
       setDoneCount(outcome.results.length);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));
     } finally {
       setRunning(false);
+      onRunningChange(false);
     }
   }
 
@@ -100,12 +107,14 @@ export default function ExportPanel({ workspace, assets, onPickAssets, onRegrant
           <div className="settings">
             <div>
               <p className="label">저장 위치</p>
-              <p className="path">GameData/Export</p>
+              <p className="path">{`${workspace.root.name}/Export`}</p>
             </div>
             <div>
               <p className="label">Unity로 복사</p>
               {copyDir === null ? (
-                <p className="note">exporter_settings.json에 복사 위치가 없어요. 복사는 건너뛰어요.</p>
+                <p className={workspace.copyDirError === null ? 'note' : 'error-text'}>
+                  {workspace.copyDirError ?? 'exporter_settings.json에 복사 위치가 없어요. 복사는 건너뛰어요.'}
+                </p>
               ) : (
                 <>
                   <p className="path wrap">{`Assets/${copyDir}`}</p>
@@ -118,6 +127,7 @@ export default function ExportPanel({ workspace, assets, onPickAssets, onRegrant
                       Unity 에셋 폴더 고르기
                     </button>
                   ) : null}
+                  {assetsWarning !== '' && <p className="error-text">{assetsWarning}</p>}
                 </>
               )}
             </div>
@@ -155,7 +165,7 @@ export default function ExportPanel({ workspace, assets, onPickAssets, onRegrant
                     <span className={r.ok ? 'ok' : 'fail'}>{r.ok ? '완료' : '실패'}</span>
                   </div>
                   {r.ok ? (
-                    <span className="item-sub">{successLine(r, copied)}</span>
+                    <span className="item-sub">{successLine(r, copyState)}</span>
                   ) : (
                     <span className="item-msg">{r.message}</span>
                   )}
@@ -175,8 +185,10 @@ export default function ExportPanel({ workspace, assets, onPickAssets, onRegrant
   );
 }
 
-function successLine(r: ExportResult, copied: boolean): string {
+function successLine(r: ExportResult, copy: CopyState): string {
   const base = `시트 ${r.sheets}개, ${r.rows}행.`;
   if (r.warning !== '') return `${base} ${r.warning}`;
-  return copied ? `${base} Unity 폴더에도 복사했어요.` : base;
+  if (copy === 'done') return `${base} Unity 폴더에도 복사했어요.`;
+  if (copy === 'skipped-no-assets') return `${base} Unity 폴더에는 복사하지 않았어요(에셋 폴더 권한 필요).`;
+  return base;
 }

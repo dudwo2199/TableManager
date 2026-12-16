@@ -162,6 +162,29 @@ describe('openWorkspace', () => {
     const wrong = dir({ ...files, 'exporter_settings.json': '{"copyDir": "D:/x"}' });
     expect((await openWorkspace(handle(wrong))).copyDir).toBeNull();
   });
+  it('copyDir 형식이 맞지 않으면 null이지만 안내 메시지를 남긴다', async () => {
+    const files = { 'TF_EXPORTER.xlsx': listXlsx(['Item']) };
+    const wrong = dir({ ...files, 'exporter_settings.json': '{"copyDir": "D:/x"}' });
+    const ws = await openWorkspace(handle(wrong));
+    expect(ws.copyDir).toBeNull();
+    expect(ws.copyDirError).toBe('exporter_settings.json의 copyDir 형식이 맞지 않아요: D:/x');
+    const num = dir({ ...files, 'exporter_settings.json': '{"copyDir": 5}' });
+    expect((await openWorkspace(handle(num))).copyDirError).toBe(
+      'exporter_settings.json의 copyDir 형식이 맞지 않아요: 5',
+    );
+    const broken = dir({ ...files, 'exporter_settings.json': '{oops' });
+    expect((await openWorkspace(handle(broken))).copyDirError).toBe(
+      'exporter_settings.json을 읽을 수 없어요(JSON 형식 오류).',
+    );
+  });
+  it('설정 파일이 없거나 copyDir 키가 없으면 안내 메시지도 없다', async () => {
+    const files = { 'TF_EXPORTER.xlsx': listXlsx(['Item']) };
+    expect((await openWorkspace(handle(dir(files)))).copyDirError).toBeNull();
+    const none = dir({ ...files, 'exporter_settings.json': '{}' });
+    expect((await openWorkspace(handle(none))).copyDirError).toBeNull();
+    const ok = dir({ ...files, 'exporter_settings.json': '{"copyDir": "../Assets/A"}' });
+    expect((await openWorkspace(handle(ok))).copyDirError).toBeNull();
+  });
   it('폴더 안의 이름이 같은 항목은 목록 파일로 보지 않는다', async () => {
     const root = dir({ 'X_EXPORTER.xlsx': dir() });
     await expect(openWorkspace(handle(root))).rejects.toThrow('목록 파일 없음');
@@ -181,6 +204,20 @@ describe('workspaceFs', () => {
     expect(fs.dataDirName).toBe('Data');
     expect(new Uint8Array((await fs.readData('Item.xlsx'))!)).toEqual(new Uint8Array([1, 2, 3]));
     expect(await fs.readData('Nope.xlsx')).toBeNull();
+  });
+  it('NotReadableError는 기존 도구의 메시지로 바뀌어 던져진다', async () => {
+    const root = dir({ 'T_EXPORTER.xlsx': listXlsx(['Item']), Data: dir({ 'Item.xlsx': new Uint8Array([1]) }) });
+    const ws = await openWorkspace(handle(root));
+    const locked = new Error('locked');
+    locked.name = 'NotReadableError';
+    const h = handle(root, {
+      async getDirectoryHandle() {
+        throw locked;
+      },
+    });
+    const fs = workspaceFs({ ...ws, root: h }, null);
+    await expect(fs.readData('Item.xlsx')).rejects.toThrow(ExportError);
+    await expect(fs.readData('Item.xlsx')).rejects.toThrow('파일을 열 수 없음 (다른 프로그램에서 사용 중?)');
   });
   it('Data 폴더가 없어도 null', async () => {
     const root = dir({ 'T_EXPORTER.xlsx': listXlsx(['Item']) });

@@ -60,19 +60,27 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [assetsHandle, setAssetsHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [assetsGranted, setAssetsGranted] = useState(false);
+  const [running, setRunning] = useState(false);
 
+  // 실패해도 작업 폴더 화면에는 영향이 없다: 에셋 폴더만 고르지 않은 상태로 남는다.
   const loadAssets = useCallback(async () => {
-    const h = await deps.loadHandle('assets');
-    setAssetsHandle(h);
-    setAssetsGranted(h !== null && (await deps.permissionOf(h)) === 'granted');
+    try {
+      const h = await deps.loadHandle('assets');
+      const granted = h !== null && (await deps.permissionOf(h)) === 'granted';
+      setAssetsHandle(h);
+      setAssetsGranted(granted);
+    } catch {
+      setAssetsHandle(null);
+      setAssetsGranted(false);
+    }
   }, [deps]);
 
   const open = useCallback(
     async (root: FileSystemDirectoryHandle) => {
       try {
         const ws = await deps.openWorkspace(root);
-        setView((v) => ({ kind: 'ready', ws, revision: (v.kind === 'ready' ? v.revision : 0) + 1 }));
         await loadAssets();
+        setView((v) => ({ kind: 'ready', ws, revision: (v.kind === 'ready' ? v.revision : 0) + 1 }));
       } catch (e) {
         setView({ kind: 'pick', error: errText(e) });
       }
@@ -145,23 +153,26 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
   }
 
   async function run(names: string[], onProgress: Parameters<typeof deps.exportAll>[2]): Promise<RunOutcome> {
-    if (view.kind !== 'ready') return { results: [], copied: false };
+    if (view.kind !== 'ready') return { results: [] };
     const fs = deps.workspaceFs(view.ws, assetsGranted ? assetsHandle : null);
-    const results = await deps.exportAll(names, fs, onProgress);
-    return { results, copied: fs.copy !== null };
+    return { results: await deps.exportAll(names, fs, onProgress) };
   }
 
   const assets: AssetsState = {
     ready: assetsHandle !== null && assetsGranted,
     needsPermission: assetsHandle !== null && !assetsGranted,
   };
+  const assetsWarning =
+    assetsHandle !== null && assetsHandle.name !== 'Assets'
+      ? `고른 폴더 이름이 Assets가 아니에요: ${assetsHandle.name}`
+      : '';
 
   return (
     <div className="app">
       <header className="app-head">
         <h1>TableManager</h1>
         {view.kind === 'ready' && (
-          <button type="button" className="btn" onClick={() => void pickWorkspace()}>
+          <button type="button" className="btn" disabled={running} onClick={() => void pickWorkspace()}>
             작업 폴더 바꾸기
           </button>
         )}
@@ -190,6 +201,8 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
             key={view.revision}
             workspace={view.ws}
             assets={assets}
+            assetsWarning={assetsWarning}
+            onRunningChange={setRunning}
             onPickAssets={() => void pickAssets()}
             onRegrantAssets={() => void regrantAssets()}
             onRun={run}

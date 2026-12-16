@@ -36,6 +36,14 @@ describe('formatTemporal datetime', () => {
   });
 });
 
+describe('formatTemporal 연도 범위', () => {
+  it('9999년을 넘으면 openpyxl처럼 #VALUE!', () => {
+    expect(formatTemporal(2958465, 'datetime')).toBe('9999-12-31T00:00:00');
+    expect(formatTemporal(2958466, 'datetime')).toBe('#VALUE!');
+    expect(formatTemporal(3000000.5, 'datetime')).toBe('#VALUE!');
+  });
+});
+
 describe('formatTemporal duration', () => {
   it.each([
     [1.5, '1 day, 12:00:00'],

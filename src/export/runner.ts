@@ -30,7 +30,13 @@ function errText(e: unknown): string {
 }
 
 async function exportOneInner(name: string, fs: ExportFs): Promise<ExportResult> {
-  const data = await fs.readData(`${name}.xlsx`);
+  let data: ArrayBuffer | null;
+  try {
+    data = await fs.readData(`${name}.xlsx`);
+  } catch (e) {
+    if (e instanceof ExportError) return fail(name, e.message);
+    throw e;
+  }
   if (data === null) return fail(name, `${fs.dataDirName}/${name}.xlsx 파일 없음`);
 
   let converted: ReturnType<typeof convertTable>;

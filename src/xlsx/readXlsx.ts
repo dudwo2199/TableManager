@@ -63,7 +63,10 @@ export function readXlsxSheets(data: ArrayBuffer): SheetData[] {
   if (wb.Workbook?.WBProps?.date1904) {
     throw new ExportError('1904 날짜 체계는 지원하지 않음');
   }
-  return wb.SheetNames.map((n) => toSheetData(n, wb.Sheets[n]));
+  // 차트 시트는 셀이 없어 빈 배열로 내보내지므로 건너뛴다.
+  return wb.SheetNames.filter((n) => wb.Sheets[n]['!type'] !== 'chart').map((n) =>
+    toSheetData(n, wb.Sheets[n]),
+  );
 }
 
 // 목록 시트의 B2부터 첫 빈 칸까지. 앞뒤 공백을 지우고 중복은 처음 것만 남긴다.

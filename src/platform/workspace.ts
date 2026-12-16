@@ -51,17 +51,36 @@ export interface Workspace {
   listFile: string;
   tables: string[];
   copyDir: string | null;
+  /** 설정 파일은 있는데 copyDir을 쓸 수 없을 때의 안내. 설정이 아예 없으면 null. */
+  copyDirError: string | null;
 }
 
-async function readSettingsCopyDir(root: FileSystemDirectoryHandle): Promise<string | null> {
+interface CopySettings {
+  copyDir: string | null;
+  error: string | null;
+}
+
+async function readSettings(root: FileSystemDirectoryHandle): Promise<CopySettings> {
+  let text: string;
   try {
     const file = await (await root.getFileHandle(SETTINGS_FILE)).getFile();
-    const json: unknown = JSON.parse(await file.text());
-    const copyDir = (json as { copyDir?: unknown } | null)?.copyDir;
-    return typeof copyDir === 'string' ? toAssetsRelative(copyDir) : null;
+    text = await file.text();
   } catch {
-    return null;
+    return { copyDir: null, error: null };
   }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return { copyDir: null, error: `${SETTINGS_FILE}을 읽을 수 없어요(JSON 형식 오류).` };
+  }
+  const raw = (json as { copyDir?: unknown } | null)?.copyDir;
+  if (raw === undefined || raw === null) return { copyDir: null, error: null };
+  const rel = typeof raw === 'string' ? toAssetsRelative(raw) : null;
+  if (rel === null) {
+    return { copyDir: null, error: `${SETTINGS_FILE}의 copyDir 형식이 맞지 않아요: ${String(raw)}` };
+  }
+  return { copyDir: rel, error: null };
 }
 
 export async function openWorkspace(root: FileSystemDirectoryHandle): Promise<Workspace> {
@@ -72,7 +91,8 @@ export async function openWorkspace(root: FileSystemDirectoryHandle): Promise<Wo
   const listFile = findListFile(names);
   const file = await (await root.getFileHandle(listFile)).getFile();
   const tables = readTableList(await file.arrayBuffer(), listFile);
-  return { root, listFile, tables, copyDir: await readSettingsCopyDir(root) };
+  const settings = await readSettings(root);
+  return { root, listFile, tables, copyDir: settings.copyDir, copyDirError: settings.error };
 }
 
 async function writeText(dir: FileSystemDirectoryHandle, fileName: string, text: string): Promise<void> {
@@ -101,6 +121,9 @@ export function workspaceFs(ws: Workspace, assets: FileSystemDirectoryHandle | n
         return await (await (await dir.getFileHandle(fileName)).getFile()).arrayBuffer();
       } catch (e) {
         if (e instanceof Error && e.name === 'NotFoundError') return null;
+        if (e instanceof Error && e.name === 'NotReadableError') {
+          throw new ExportError('파일을 열 수 없음 (다른 프로그램에서 사용 중?)');
+        }
         throw e;
       }
     },

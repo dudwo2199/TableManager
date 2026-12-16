@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ExportError } from './convert';
 import { exportAll, exportOne, type ExportFs, type Progress } from './runner';
 
 const FIX = join(__dirname, '../../tests/fixtures');
@@ -104,6 +105,11 @@ describe('exportOne', () => {
   it('예상 못한 예외', async () => {
     const r = await exportOne('X', makeFs({}, { readThrows: new Error('boom') }).fs);
     expect(r).toMatchObject({ ok: false, message: '예기치 않은 오류: boom', sheets: 0, rows: 0, warning: '' });
+  });
+  it('읽기에서 ExportError가 나면 그 메시지로 실패 처리', async () => {
+    const msg = '파일을 열 수 없음 (다른 프로그램에서 사용 중?)';
+    const r = await exportOne('X', makeFs({}, { readThrows: new ExportError(msg) }).fs);
+    expect(r).toMatchObject({ ok: false, message: msg });
   });
   it('Error가 아닌 예외', async () => {
     const r = await exportOne('X', makeFs({}, { readThrows: 'str' }).fs);

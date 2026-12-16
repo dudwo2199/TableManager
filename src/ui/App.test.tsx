@@ -3,14 +3,14 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import App, { type AppDeps } from './App';
 import { ExportError } from '../export/convert';
-import type { ExportResult } from '../export/runner';
+import type { ExportResult, Progress } from '../export/runner';
 import type { Permission, Workspace } from '../platform/workspace';
 
 afterEach(cleanup);
 
 const handle = (name: string) => ({ name }) as unknown as FileSystemDirectoryHandle;
-const WS_HANDLE = handle('ws');
-const ASSETS_HANDLE = handle('assets');
+const WS_HANDLE = handle('GameData');
+const ASSETS_HANDLE = handle('Assets');
 
 function workspace(over: Partial<Workspace> = {}): Workspace {
   return {
@@ -18,6 +18,7 @@ function workspace(over: Partial<Workspace> = {}): Workspace {
     listFile: 'PL_EXPORTER.xlsx',
     tables: ['PL_CHARACTER', 'PL_STAGE'],
     copyDir: '0_Common/TableDataJ',
+    copyDirError: null,
     ...over,
   };
 }
@@ -32,6 +33,7 @@ interface Opts {
   perms?: Map<FileSystemDirectoryHandle, Permission>;
   ws?: Workspace;
   results?: ExportResult[];
+  assetsLoadFails?: boolean;
 }
 
 function makeDeps(o: Opts = {}) {
@@ -41,7 +43,10 @@ function makeDeps(o: Opts = {}) {
   const deps = {
     fsAccessSupported: vi.fn(() => o.supported ?? true),
     pickDirectory: vi.fn(async () => WS_HANDLE),
-    loadHandle: vi.fn(async (k: 'workspace' | 'assets') => saved[k] ?? null),
+    loadHandle: vi.fn(async (k: 'workspace' | 'assets') => {
+      if (k === 'assets' && o.assetsLoadFails) throw new Error('idb 실패');
+      return saved[k] ?? null;
+    }),
     saveHandle: vi.fn(async (k: 'workspace' | 'assets', h: FileSystemDirectoryHandle | null) => {
       if (h) saved[k] = h;
     }),
@@ -57,7 +62,7 @@ function makeDeps(o: Opts = {}) {
       writeExport: async () => {},
       copy: assets ? { dirName: 'TableDataJ', write: async () => {} } : null,
     })),
-    exportAll: vi.fn(async (names: string[]) => o.results ?? names.map((n) => okResult(n))),
+    exportAll: vi.fn(async (names: string[], _fs?: unknown, _onProgress?: (p: Progress) => void) => o.results ?? names.map((n) => okResult(n))),
   };
   return deps as typeof deps & AppDeps;
 }
@@ -209,5 +214,114 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: '작업 폴더 바꾸기' }));
     expect(await screen.findByRole('checkbox', { name: 'NEW_TABLE' })).toBeTruthy();
     expect(within(document.body).queryByRole('checkbox', { name: 'PL_STAGE' })).toBeNull();
+  });
+
+  it('copyDir은 있는데 에셋 폴더가 준비되지 않았으면 복사하지 않았다고 알린다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    await user.click(await screen.findByRole('button', { name: '내보내기' }));
+    await screen.findByText('성공 2');
+    expect(screen.getAllByText(/Unity 폴더에는 복사하지 않았어요\(에셋 폴더 권한 필요\)\./)).toHaveLength(2);
+    expect(screen.queryByText(/Unity 폴더에도 복사했어요/)).toBeNull();
+  });
+
+  it('복사 여부는 실행을 시작할 때 정해져 스트리밍 중에도 맞게 보인다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    deps.exportAll.mockImplementationOnce(async (names, _fs, onProgress) => {
+      const first = okResult(names[0]);
+      onProgress?.({ type: 'done', index: 0, result: first });
+      await gate;
+      return [first, okResult(names[1])];
+    });
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    await user.click(await screen.findByRole('button', { name: '내보내기' }));
+    expect(await screen.findByText(/Unity 폴더에는 복사하지 않았어요/)).toBeTruthy();
+    release();
+    await screen.findByText('성공 2');
+  });
+
+  it('복사 위치가 없으면 복사 관련 문구가 하나도 없다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE }, ws: workspace({ copyDir: null }) });
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    await user.click(await screen.findByRole('button', { name: '내보내기' }));
+    await screen.findByText('성공 2');
+    expect(screen.queryByText(/복사하지 않았어요/)).toBeNull();
+    expect(screen.queryByText(/복사했어요/)).toBeNull();
+  });
+
+  it('고른 에셋 폴더 이름이 Assets가 아니면 경고를 보이지만 받아들인다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
+    deps.pickDirectory.mockResolvedValueOnce(handle('Other'));
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    await user.click(await screen.findByRole('button', { name: 'Unity 에셋 폴더 고르기' }));
+    expect(await screen.findByText('고른 폴더 이름이 Assets가 아니에요: Other')).toBeTruthy();
+    expect(deps.saveHandle).toHaveBeenCalledWith('assets', expect.objectContaining({ name: 'Other' }));
+    expect(screen.queryByRole('button', { name: 'Unity 에셋 폴더 고르기' })).toBeNull();
+  });
+
+  it('이름이 Assets인 폴더에는 경고가 없다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE } });
+    render(<App deps={deps} />);
+    await screen.findByRole('button', { name: '내보내기' });
+    expect(screen.queryByText(/Assets가 아니에요/)).toBeNull();
+  });
+
+  it('내보내는 동안에는 작업 폴더 바꾸기가 비활성이다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    deps.exportAll.mockImplementationOnce(async (names) => {
+      await gate;
+      return names.map((n) => okResult(n));
+    });
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    const change = await screen.findByRole('button', { name: '작업 폴더 바꾸기' });
+    expect((change as HTMLButtonElement).disabled).toBe(false);
+    await user.click(screen.getByRole('button', { name: '내보내기' }));
+    await waitFor(() => expect((change as HTMLButtonElement).disabled).toBe(true));
+    release();
+    await screen.findByText('성공 2');
+    expect((change as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('저장 위치에 작업 폴더 이름을 쓴다', async () => {
+    render(<App deps={makeDeps({ saved: { workspace: WS_HANDLE } })} />);
+    expect(await screen.findByText('GameData/Export')).toBeTruthy();
+    cleanup();
+    const other = handle('MyData');
+    render(<App deps={makeDeps({ saved: { workspace: other }, ws: workspace({ root: other }) })} />);
+    expect(await screen.findByText('MyData/Export')).toBeTruthy();
+  });
+
+  it('copyDir 형식 오류는 안내 메시지로 보인다', async () => {
+    const msg = 'exporter_settings.json의 copyDir 형식이 맞지 않아요: D:/x';
+    const deps = makeDeps({
+      saved: { workspace: WS_HANDLE },
+      ws: workspace({ copyDir: null, copyDirError: msg }),
+    });
+    render(<App deps={deps} />);
+    expect(await screen.findByText(msg)).toBeTruthy();
+  });
+
+  it('에셋 핸들을 읽다 실패해도 작업 폴더 화면은 그대로 열린다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE }, assetsLoadFails: true });
+    render(<App deps={deps} />);
+    expect(await screen.findByRole('checkbox', { name: 'PL_STAGE' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '작업 폴더 고르기' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Unity 에셋 폴더 고르기' })).toBeTruthy();
+  });
+
+  it('에셋 핸들을 다 읽은 뒤에 화면이 열려 고르기 버튼이 깜빡이지 않는다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE } });
+    render(<App deps={deps} />);
+    await screen.findByRole('checkbox', { name: 'PL_STAGE' });
+    expect(screen.queryByRole('button', { name: 'Unity 에셋 폴더 고르기' })).toBeNull();
   });
 });

@@ -36,6 +36,8 @@ export function formatTemporal(serial: number, kind: TemporalKind): string {
   }
   if (serial > 0 && serial < 60) day += 1;
   const d = new Date(EPOCH_MS + day * DAY_MS + ms);
+  // openpyxl은 9999년을 넘는 날짜에서 ValueError를 내고, 기존 도구는 그 셀을 #VALUE!로 냈다.
+  if (d.getUTCFullYear() > 9999) return '#VALUE!';
   const date = `${String(d.getUTCFullYear()).padStart(4, '0')}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
   return `${date}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}${fraction(d.getUTCMilliseconds())}`;
 }
