@@ -123,7 +123,7 @@ export default function ExportPanel({ workspace, assets, assetsWarning, onRunnin
               <p className="label">Unity로 복사</p>
               {copyDir === null ? (
                 <p className={workspace.copyDirError === null ? 'note' : 'error-text'}>
-                  {workspace.copyDirError ?? 'exporter_settings.json에 복사 위치가 없어요. 복사는 건너뛰어요.'}
+                  {workspace.copyDirError ?? 'tablemanager.json에 Unity 복사 위치(unity.copyDir)가 없어요. 복사는 건너뛰어요.'}
                 </p>
               ) : (
                 <>

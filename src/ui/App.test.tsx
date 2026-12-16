@@ -204,7 +204,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder: project({ copyDir: '' }) });
     const user = userEvent.setup();
     render(<App deps={deps} />);
-    expect(await screen.findByText('exporter_settings.json에 복사 위치가 없어요. 복사는 건너뛰어요.')).toBeTruthy();
+    expect(await screen.findByText('tablemanager.json에 Unity 복사 위치(unity.copyDir)가 없어요. 복사는 건너뛰어요.')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: '내보내기' }));
     await screen.findByText('성공 2');
     expect(screen.queryByText(/Unity 폴더에도/)).toBeNull();
