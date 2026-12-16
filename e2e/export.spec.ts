@@ -1,0 +1,60 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+
+const fx = (p: string) => readFileSync(`tests/fixtures/${p}`);
+const b64 = (b: Buffer) => b.toString('base64');
+
+test('작업 폴더와 Unity 폴더를 고르고 내보내면 골든과 같은 JSON이 나온다', async ({ page }) => {
+  // 폴더 선택창 대신 OPFS 폴더를 차례로(GameData, Assets) 돌려준다.
+  await page.addInitScript(() => {
+    const names = ['GameData', 'Assets'];
+    let call = 0;
+    (window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker =
+      async () => {
+        const root = await navigator.storage.getDirectory();
+        return root.getDirectoryHandle(names[call++], { create: true });
+      };
+  });
+  await page.goto('/');
+
+  await page.evaluate(
+    async (files) => {
+      const root = await navigator.storage.getDirectory();
+      const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+      const put = async (dir: FileSystemDirectoryHandle, name: string, data: BufferSource | string) => {
+        const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+        await w.write(data);
+        await w.close();
+      };
+      const game = await root.getDirectoryHandle('GameData', { create: true });
+      const data = await game.getDirectoryHandle('Data', { create: true });
+      await put(game, 'TF_EXPORTER.xlsx', bytes(files.list));
+      await put(game, 'exporter_settings.json', '{"copyDir": "../Assets/TableDataJ"}');
+      await put(data, 'PL_CHARACTER.xlsx', bytes(files.character));
+      await put(data, 'PL_STAGE.xlsx', bytes(files.stage));
+      const assets = await root.getDirectoryHandle('Assets', { create: true });
+      await assets.getDirectoryHandle('TableDataJ', { create: true });
+    },
+    {
+      list: b64(fx('xlsx/TF_EXPORTER.xlsx')),
+      character: b64(fx('xlsx/PL_CHARACTER.xlsx')),
+      stage: b64(fx('xlsx/PL_STAGE.xlsx')),
+    },
+  );
+
+  await page.getByRole('button', { name: '작업 폴더 고르기' }).click();
+  await page.getByRole('button', { name: 'Unity 에셋 폴더 고르기' }).click();
+  await page.getByRole('button', { name: '내보내기' }).click();
+  await expect(page.getByText('성공 2')).toBeVisible();
+
+  const read = (path: string[]) =>
+    page.evaluate(async (p) => {
+      let dir = await navigator.storage.getDirectory();
+      for (const seg of p.slice(0, -1)) dir = await dir.getDirectoryHandle(seg);
+      return (await (await dir.getFileHandle(p[p.length - 1])).getFile()).text();
+    }, path);
+
+  const golden = readFileSync('tests/fixtures/expected/PL_CHARACTER.json', 'utf8');
+  expect(await read(['GameData', 'Export', 'PL_CHARACTER.json'])).toBe(golden);
+  expect(await read(['Assets', 'TableDataJ', 'PL_CHARACTER.json'])).toBe(golden);
+});
