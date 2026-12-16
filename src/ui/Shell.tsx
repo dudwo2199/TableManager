@@ -5,6 +5,7 @@ import type { ExportResult, Progress } from '../export/runner';
 import { serializeKgtm } from '../kgtm/format';
 import type { KgtmDoc } from '../kgtm/types';
 import type {
+  launchedTableName as realLaunchedTableName,
   openFolder as realOpenFolder,
   readTable as realReadTable,
   tableExists as realTableExists,
@@ -25,6 +26,7 @@ export interface ShellDeps {
   writeSettings: typeof realWriteSettings;
   tableExists: typeof realTableExists;
   openFolder: typeof realOpenFolder;
+  launchedTableName: typeof realLaunchedTableName;
   importDeps: ImportDeps;
 }
 
@@ -40,6 +42,10 @@ export interface ShellProps {
   onExport(folder: ProjectFolder, names: string[], onProgress: (p: Progress) => void): Promise<ExportResult[]>;
   /** 작업 폴더를 다시 고른다. 저장 안 한 편집이 있으면 Shell이 먼저 묻는다. */
   onChangeWorkspace(): void;
+  /** 파일 연결(더블클릭)로 들어온 `.kgtm`. id가 바뀔 때마다 한 번 처리한다. */
+  launch?: { id: number; file: FileSystemFileHandle } | null;
+  /** launch를 받아 처리하기 시작했음을 알린다(다시 처리하지 않게 비운다). */
+  onLaunchTaken?(): void;
 }
 
 type Entry =
@@ -94,6 +100,8 @@ export default function Shell({
   onRegrantAssets,
   onExport,
   onChangeWorkspace,
+  launch,
+  onLaunchTaken,
 }: ShellProps) {
   const [folder, setFolderState] = useState(initialFolder);
   const folderRef = useRef(folder);
@@ -315,6 +323,44 @@ export default function Shell({
     setCurrent(name);
     setAlert('');
   };
+
+  // 연결된 파일 열기: 작업 폴더의 데이터 폴더 안 테이블이면 연다. 이미 연 테이블은 편집을 그대로 두고 보여 줄 뿐이다.
+  const selectRef = useRef(select);
+  selectRef.current = select;
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!launch) return;
+    onLaunchTaken?.();
+    (async () => {
+      const f = folderRef.current;
+      let name: string | null;
+      try {
+        name = await deps.launchedTableName(f, launch.file);
+      } catch (e) {
+        if (alive.current) setAlert(`파일을 열지 못했어요: ${errText(e)}`);
+        return;
+      }
+      if (!alive.current) return;
+      if (name === null) {
+        setAlert('작업 폴더 밖의 파일이에요. 작업 폴더를 먼저 열어 주세요.');
+        return;
+      }
+      const lower = name.toLowerCase();
+      const listed = f.settings.tables.find((t) => t.toLowerCase() === lower);
+      if (listed === undefined) {
+        setAlert(`${name}.kgtm은 이 작업 폴더의 테이블 목록에 없어요. 엑셀에서 가져오기나 새 테이블로 목록에 넣어 주세요.`);
+        return;
+      }
+      selectRef.current(listed);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [launch?.id]);
 
   const changeWorkspace = () => {
     if (anyDirty() && !window.confirm('저장하지 않은 테이블이 있어요. 작업 폴더를 바꾸면 그 편집이 사라져요. 바꿀까요?')) return;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './app.css';
 import { exportAll as realExportAll } from '../export/runner';
 import { loadHandle as realLoad, saveHandle as realSave, type HandleKey } from '../platform/handleStore';
@@ -8,6 +8,7 @@ import {
   requestPermission as realRequest,
 } from '../platform/workspace';
 import {
+  launchedTableName as realLaunchedTableName,
   openFolder as realOpenFolder,
   projectExportFs as realProjectExportFs,
   readTable as realReadTable,
@@ -22,7 +23,13 @@ import type { AssetsState } from './ExportPanel';
 import ImportDialog, { defaultImportDeps } from './ImportDialog';
 import Shell, { type ShellDeps } from './Shell';
 
+/** 설치한 앱에서 파일을 더블클릭해 열 때 브라우저가 주는 큐(없는 브라우저도 있다). */
+export interface LaunchQueueLike {
+  setConsumer(consumer: (params: { files: readonly FileSystemHandle[] }) => void): void;
+}
+
 export interface AppDeps extends ShellDeps {
+  launchQueue?: LaunchQueueLike | null;
   fsAccessSupported: typeof realSupported;
   pickDirectory(): Promise<FileSystemDirectoryHandle>;
   loadHandle(key: HandleKey): Promise<FileSystemDirectoryHandle | null>;
@@ -46,6 +53,8 @@ const defaultDeps: AppDeps = {
   permissionOf: realPermissionOf,
   requestPermission: realRequest,
   openFolder: realOpenFolder,
+  launchedTableName: realLaunchedTableName,
+  launchQueue: typeof window === 'undefined' ? null : ((window as { launchQueue?: LaunchQueueLike }).launchQueue ?? null),
   importDeps: defaultImportDeps,
   readTable: realReadTable,
   writeTable: realWriteTable,
@@ -74,6 +83,18 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [assetsHandle, setAssetsHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [assetsGranted, setAssetsGranted] = useState(false);
+  // 파일 연결로 들어온 파일. 작업 폴더가 열릴 때까지 들고 있다가 Shell이 연다.
+  const [launch, setLaunch] = useState<{ id: number; file: FileSystemFileHandle } | null>(null);
+  const launchSeq = useRef(0);
+
+  useEffect(() => {
+    deps.launchQueue?.setConsumer((params) => {
+      const file = params.files.find(
+        (h): h is FileSystemFileHandle => h.kind === 'file' && h.name.toLowerCase().endsWith('.kgtm'),
+      );
+      if (file) setLaunch({ id: ++launchSeq.current, file });
+    });
+  }, [deps]);
 
   // 실패해도 작업 폴더 화면에는 영향이 없다: 에셋 폴더만 고르지 않은 상태로 남는다.
   const loadAssets = useCallback(async () => {
@@ -194,6 +215,8 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
         onRegrantAssets={() => void regrantAssets()}
         onExport={exportTables}
         onChangeWorkspace={() => void pickWorkspace()}
+        launch={launch}
+        onLaunchTaken={() => setLaunch(null)}
       />
     );
   }
@@ -209,6 +232,11 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
         )}
       </header>
       <main className="app-main">
+        {launch !== null && view.kind !== 'loading' && (
+          <p className="error-text" role="alert">
+            작업 폴더 밖의 파일이에요. 작업 폴더를 먼저 열어 주세요.
+          </p>
+        )}
         {view.kind === 'loading' && <p className="note">불러오는 중…</p>}
         {view.kind === 'unsupported' && <p className="note">Edge 또는 Chrome에서 열어 주세요.</p>}
         {view.kind === 'pick' && (

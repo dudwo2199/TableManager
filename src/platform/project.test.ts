@@ -6,6 +6,7 @@ import type { KgtmDoc } from '../kgtm/types';
 import { parseSettings } from '../project/settings';
 import { dir, handle, writeState, type Dir } from './fakeFs.testutil';
 import {
+  launchedTableName,
   openFolder,
   projectExportFs,
   readDataXlsx,
@@ -269,5 +270,27 @@ describe('projectExportFs', () => {
     const { fs } = await setup(assets, 'A/TableDataJ');
     await expect(fs.copy!.write('Item.json', '[2]')).rejects.toThrow();
     expect(assets.children.size).toBe(0);
+  });
+});
+
+describe('launchedTableName', () => {
+  const fake = (path: string[] | null, dataDir = 'Data') =>
+    ({
+      root: { resolve: async () => path } as unknown as FileSystemDirectoryHandle,
+      settings: { ...parseSettings('{}'), dataDir },
+    }) as unknown as Project;
+  const file = {} as FileSystemFileHandle;
+
+  it('데이터 폴더 바로 아래 .kgtm이면 이름을 돌려준다', async () => {
+    expect(await launchedTableName(fake(['Data', 'PL_X.kgtm']), file)).toBe('PL_X');
+    expect(await launchedTableName(fake(['a', 'b', 'T.KGTM'], 'a/b'), file)).toBe('T');
+  });
+
+  it('작업 폴더 밖, 다른 폴더, 하위 폴더, 다른 확장자는 null', async () => {
+    expect(await launchedTableName(fake(null), file)).toBeNull();
+    expect(await launchedTableName(fake(['Other', 'T.kgtm']), file)).toBeNull();
+    expect(await launchedTableName(fake(['Data', 'sub', 'T.kgtm']), file)).toBeNull();
+    expect(await launchedTableName(fake(['Data', 'T.xlsx']), file)).toBeNull();
+    expect(await launchedTableName(fake(['Data', '.kgtm']), file)).toBeNull();
   });
 });

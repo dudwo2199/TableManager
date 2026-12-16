@@ -124,6 +124,18 @@ export async function writeTable(p: ProjectFolder, name: string, doc: KgtmDoc): 
   await writeText(dir, `${name}.kgtm`, serializeKgtm(doc));
 }
 
+/**
+ * 파일 연결로 열린 파일이 `<dataDir>/<이름>.kgtm`이면 그 이름, 작업 폴더 밖이거나 다른 위치·확장자면 null.
+ */
+export async function launchedTableName(p: ProjectFolder, file: FileSystemFileHandle): Promise<string | null> {
+  const path = await p.root.resolve(file);
+  if (path === null) return null;
+  const dir = p.settings.dataDir.split('/').filter((s) => s !== '');
+  if (path.length !== dir.length + 1 || dir.some((seg, i) => path[i] !== seg)) return null;
+  const leaf = path[path.length - 1];
+  return leaf.toLowerCase().endsWith('.kgtm') && leaf.length > 5 ? leaf.slice(0, -5) : null;
+}
+
 export async function tableExists(p: ProjectFolder, name: string): Promise<boolean> {
   const dir = await subDir(p.root, p.settings.dataDir, false);
   if (dir === null) return false;

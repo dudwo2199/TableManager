@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App, { type AppDeps } from './App';
+import App, { type AppDeps, type LaunchQueueLike } from './App';
+import { KgtmFormatError } from '../kgtm/format';
+import type { KgtmDoc } from '../kgtm/types';
 import { ExportError } from '../export/convert';
 import type { ExportResult, Progress } from '../export/runner';
 import type { OpenedFolder, ProjectFolder } from '../platform/project';
@@ -61,7 +63,7 @@ function makeDeps(o: Opts = {}) {
     }),
     openFolder: vi.fn(async (): Promise<OpenedFolder> => folder),
     importDeps: {} as ImportDeps,
-    readTable: vi.fn(async () => null),
+    readTable: vi.fn(async (_p?: ProjectFolder, _name?: string): Promise<KgtmDoc | null> => null),
     writeTable: vi.fn(async () => {}),
     writeSettings: vi.fn(async () => {}),
     tableExists: vi.fn(async () => false),
@@ -403,5 +405,105 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     await openExport(userEvent.setup());
     expect(screen.getByRole('checkbox', { name: 'PL_STAGE' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Unity 에셋 폴더 고르기' })).toBeNull();
+  });
+});
+
+describe('App (.kgtm 파일 연결)', () => {
+  const doc = (v: number): KgtmDoc => ({
+    format: 'tablemanager-table',
+    version: 1,
+    sheets: [{ name: 'S', columns: [], frozen: { rows: 4, cols: 0 }, rows: [[1], [], ['번호'], ['id'], [v]] }],
+  });
+  const FILE = { kind: 'file', name: 'PL_STAGE.kgtm' } as unknown as FileSystemFileHandle;
+
+  function setup(over: { name?: string | null; read?: (name: string) => Promise<KgtmDoc | null> } = {}) {
+    let consumer: ((p: { files: readonly FileSystemHandle[] }) => void) | null = null;
+    const launchQueue: LaunchQueueLike = { setConsumer: (c) => (consumer = c) };
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
+    deps.launchQueue = launchQueue;
+    deps.launchedTableName = vi.fn(async () => (over.name === undefined ? 'PL_STAGE' : over.name));
+    deps.readTable.mockImplementation(async (_p, name = '') => (over.read ? over.read(name) : doc(name === 'PL_STAGE' ? 200 : 100)));
+    render(<App deps={deps} />);
+    const launch = (f: readonly FileSystemHandle[] = [FILE]) => act(() => consumer!({ files: f }));
+    return { deps, launch, user: userEvent.setup() };
+  }
+  const cellA5 = () => document.querySelector<HTMLTableCellElement>('td[data-addr="A5"]');
+
+  it('데이터 폴더 안 테이블 파일을 열면 그 테이블이 열린다', async () => {
+    const { deps, launch } = setup();
+    await tableButton('PL_STAGE');
+    await launch();
+    await waitFor(() => expect(cellA5()?.textContent).toBe('200'));
+    expect(deps.readTable).toHaveBeenCalledWith(expect.anything(), 'PL_STAGE');
+  });
+
+  it('앱이 작업 폴더를 열기 전에 들어온 파일은 폴더가 열린 뒤에 열린다', async () => {
+    const { launch } = setup();
+    await launch(); // 목록이 뜨기 전
+    await waitFor(() => expect(cellA5()?.textContent).toBe('200'));
+  });
+
+  it('작업 폴더 밖의 파일이면 안내만 보이고 열지 않는다', async () => {
+    const { deps, launch } = setup({ name: null });
+    await tableButton('PL_STAGE');
+    await launch();
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '작업 폴더 밖의 파일이에요. 작업 폴더를 먼저 열어 주세요.');
+    expect(deps.readTable).not.toHaveBeenCalled();
+  });
+
+  it('작업 폴더가 아직 없으면(고르기 화면) 같은 안내를 보인다', async () => {
+    let consumer: ((p: { files: readonly FileSystemHandle[] }) => void) | null = null;
+    const deps = makeDeps();
+    deps.launchQueue = { setConsumer: (c) => (consumer = c) };
+    render(<App deps={deps} />);
+    await screen.findByRole('button', { name: '작업 폴더 고르기' });
+    act(() => consumer!({ files: [FILE] }));
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '작업 폴더 밖의 파일이에요. 작업 폴더를 먼저 열어 주세요.');
+  });
+
+  it('목록에 없는 테이블 파일은 열지 않고 알린다', async () => {
+    const { deps, launch } = setup({ name: 'NOPE' });
+    await tableButton('PL_STAGE');
+    await launch();
+    expect((await screen.findByRole('alert')).textContent).toContain('NOPE.kgtm');
+    expect(deps.readTable).not.toHaveBeenCalled();
+  });
+
+  it('형식이 틀린 파일은 오류를 보이고 빈 표로 열지 않으며 쓰지도 않는다', async () => {
+    const { deps, launch } = setup({
+      read: async () => {
+        throw new KgtmFormatError('sheets 형식이 맞지 않아요');
+      },
+    });
+    await tableButton('PL_STAGE');
+    await launch();
+    expect(await screen.findByText(/열 수 없어요: sheets 형식이 맞지 않아요/)).toBeTruthy();
+    expect(screen.queryByLabelText('수식')).toBeNull();
+    expect(deps.writeTable).not.toHaveBeenCalled();
+  });
+
+  it('저장 안 한 편집이 있는 테이블이 열려 있어도 편집은 남고, 같은 파일을 다시 열어도 다시 읽지 않는다', async () => {
+    const { deps, launch, user } = setup();
+    await user.click(await tableButton('PL_CHARACTER'));
+    await user.click(await screen.findByLabelText(/셀 편집$/));
+    await user.keyboard('x{Enter}');
+    expect(within(await tableButton('PL_CHARACTER')).getByLabelText('저장 안 한 변경')).toBeTruthy();
+
+    await launch();
+    await waitFor(() => expect(cellA5()?.textContent).toBe('200'));
+    expect(within(await tableButton('PL_CHARACTER')).getByLabelText('저장 안 한 변경')).toBeTruthy();
+
+    deps.launchedTableName = vi.fn(async () => 'PL_CHARACTER');
+    await launch();
+    await waitFor(() => expect(within(screen.getByRole('button', { name: /^PL_CHARACTER/ })).getByLabelText('저장 안 한 변경')).toBeTruthy());
+    expect(deps.readTable.mock.calls.filter((c) => c[1] === 'PL_CHARACTER')).toHaveLength(1);
+    expect(deps.writeTable).not.toHaveBeenCalled();
+  });
+
+  it('.kgtm이 아닌 파일은 무시한다', async () => {
+    const { deps, launch } = setup();
+    await tableButton('PL_STAGE');
+    await launch([{ kind: 'file', name: 'a.txt' } as unknown as FileSystemHandle, { kind: 'directory', name: 'x.kgtm' } as unknown as FileSystemHandle]);
+    expect(deps.launchedTableName).not.toHaveBeenCalled();
   });
 });
