@@ -12,10 +12,12 @@ export function fsAccessSupported(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
 }
 
+export function listFileCandidates(names: string[]): string[] {
+  return names.filter((n) => n.toLowerCase().endsWith(LIST_FILE_SUFFIX) && !n.startsWith('~$')).sort();
+}
+
 export function findListFile(names: string[]): string {
-  const found = names
-    .filter((n) => n.toLowerCase().endsWith(LIST_FILE_SUFFIX) && !n.startsWith('~$'))
-    .sort();
+  const found = listFileCandidates(names);
   if (found.length === 0) throw new ExportError('*EXPORTER.xlsx 목록 파일 없음');
   if (found.length > 1) throw new ExportError('*EXPORTER.xlsx 목록 파일이 여러 개: ' + found.join(', '));
   return found[0];
@@ -60,7 +62,7 @@ interface CopySettings {
   error: string | null;
 }
 
-async function readSettings(root: FileSystemDirectoryHandle): Promise<CopySettings> {
+export async function readSettings(root: FileSystemDirectoryHandle): Promise<CopySettings> {
   let text: string;
   try {
     const file = await (await root.getFileHandle(SETTINGS_FILE)).getFile();
@@ -95,7 +97,7 @@ export async function openWorkspace(root: FileSystemDirectoryHandle): Promise<Wo
   return { root, listFile, tables, copyDir: settings.copyDir, copyDirError: settings.error };
 }
 
-async function writeText(dir: FileSystemDirectoryHandle, fileName: string, text: string): Promise<void> {
+export async function writeText(dir: FileSystemDirectoryHandle, fileName: string, text: string): Promise<void> {
   const w = await (await dir.getFileHandle(fileName, { create: true })).createWritable();
   try {
     await w.write(text);
