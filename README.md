@@ -2,7 +2,7 @@
 
 게임 데이터 Excel 테이블을 JSON으로 내보내는 웹 앱입니다. 기존 Python Exporter를 대체합니다.
 
-웹 주소: https://game-go-2026.github.io/TableManager/
+웹 주소: https://dudwo2199.github.io/TableManager/
 
 ## 설치
 
