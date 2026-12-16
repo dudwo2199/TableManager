@@ -50,7 +50,10 @@ function frozenOf(ws: XLSX.WorkSheet): KgtmSheet['frozen'] {
 
 function columnsOf(ws: XLSX.WorkSheet): KgtmColumn[] {
   const cols = ws['!cols'] ?? [];
-  const out: KgtmColumn[] = cols.map((c) => (typeof c?.wpx === 'number' ? { width: c.wpx } : {}));
+  // SheetJS는 <cols>가 정의한 열만 채우므로(구멍) 빈칸 없는 배열로 만든다.
+  const out: KgtmColumn[] = Array.from({ length: cols.length }, (_, i) =>
+    typeof cols[i]?.wpx === 'number' ? { width: cols[i].wpx } : {},
+  );
   while (out.length && out[out.length - 1].width === undefined) out.pop();
   return out;
 }

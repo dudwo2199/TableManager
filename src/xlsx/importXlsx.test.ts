@@ -6,7 +6,7 @@ import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
 import { ExportError } from '../export/convert';
 import { computeDoc } from '../formula/engine';
-import { isFormula } from '../kgtm/format';
+import { isFormula, parseKgtm, serializeKgtm } from '../kgtm/format';
 import type { KgtmCell } from '../kgtm/types';
 import { importXlsx } from './importXlsx';
 import { xlsxWithRows, xlsxWithSharedStrings } from './rawXlsx.testutil';
@@ -106,6 +106,27 @@ describe('importXlsx', () => {
     expect(computeDoc(doc)[0].cell(1, 1)).toEqual(cached[0].cell(1, 1));
   });
 
+  // HyperFormula 3.5는 #NULL!을 만드는 수식이 없다(=#NULL!과 교집합 연산 모두 #ERROR!).
+  it('#NULL!은 가장 가까운 #ERROR!가 된다', () => {
+    const ws: XLSX.WorkSheet = { '!ref': 'A1', A1: { t: 'e', v: 0, w: '#NULL!' } };
+    const { doc } = importXlsx(write(ws));
+    expect(doc.sheets[0].rows[0][0]).toBe('=#NULL!');
+    expect(computeDoc(doc)[0].cell(1, 1)).toEqual({ kind: 'error', code: '#ERROR!' });
+  });
+
+  it.each([
+    ['#DIV/0!', 7],
+    ['#VALUE!', 15],
+    ['#REF!', 23],
+    ['#NAME?', 29],
+    ['#NUM!', 36],
+    ['#N/A', 42],
+  ])('오류 코드 %s를 보존한다', (code, v) => {
+    const ws: XLSX.WorkSheet = { '!ref': 'A1', A1: { t: 'e', v, w: code } };
+    const { doc } = importXlsx(write(ws));
+    expect(computeDoc(doc)[0].cell(1, 1)).toEqual({ kind: 'error', code });
+  });
+
   it('병합 셀은 왼쪽 위만 남기고, 열 너비·틀 고정 기본값, 행 끝 null 제거', () => {
     const ws: XLSX.WorkSheet = {
       '!ref': 'A1:C3',
@@ -123,10 +144,13 @@ describe('importXlsx', () => {
   it('열 너비(wpx)를 가져온다', () => {
     const cols = '<cols><col min="1" max="1" width="10" customWidth="1"/><col min="3" max="3" width="20" customWidth="1"/></cols>';
     const rows = '<row r="1"><c r="A1"><v>1</v></c><c r="D1"><v>2</v></c></row>';
-    const widths = importXlsx(xlsxWithRows(rows, cols)).doc.sheets[0].columns.map((c) => c.width);
+    const { doc } = importXlsx(xlsxWithRows(rows, cols));
+    const widths = doc.sheets[0].columns.map((c) => c.width);
     expect(widths.length).toBe(3);
     expect(widths[0]).toBeGreaterThan(0);
     expect(widths[1]).toBeUndefined();
+    expect(doc.sheets[0].columns[1]).toEqual({});
+    expect(parseKgtm(serializeKgtm(doc))).toEqual(doc);
     expect(widths[2]).toBeGreaterThan(widths[0]!);
   });
 
