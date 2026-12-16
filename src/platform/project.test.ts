@@ -7,6 +7,7 @@ import { parseSettings } from '../project/settings';
 import { dir, handle, writeState, type Dir } from './fakeFs.testutil';
 import {
   openFolder,
+  projectExportFs,
   readDataXlsx,
   readTable,
   tableExists,
@@ -202,5 +203,71 @@ describe('readDataXlsx', () => {
     expect(new Uint8Array((await readDataXlsx(h, 'Tables', 'Item'))!)).toEqual(new Uint8Array([1, 2, 3]));
     expect(await readDataXlsx(h, 'Tables', 'Nope')).toBeNull();
     expect(await readDataXlsx(h, 'Missing', 'Item')).toBeNull();
+  });
+});
+
+describe('projectExportFs', () => {
+  async function setup(assets: Dir | null, copyDir: string, extra: Record<string, import('./fakeFs.testutil').Node> = {}) {
+    const root = dir({
+      'tablemanager.json': JSON.stringify({ dataDir: 'Tables', exportDir: 'Out', unity: { copyDir } }),
+      Tables: dir({ 'Item.kgtm': serializeKgtm(DOC) }),
+      ...extra,
+    });
+    const p = await openProject(root);
+    return { root, fs: projectExportFs(p, assets ? handle(assets) : null) };
+  }
+
+  it('readTable은 dataDir 안의 .kgtm, 없으면 null', async () => {
+    const { fs } = await setup(null, '');
+    expect(fs.dataDirName).toBe('Tables');
+    expect(await fs.readTable('Item')).toEqual(DOC);
+    expect(await fs.readTable('Nope')).toBeNull();
+  });
+  it('형식이 틀리면 KgtmFormatError', async () => {
+    const { fs } = await setup(null, '', { Tables: dir({ 'Bad.kgtm': '{' }) });
+    await expect(fs.readTable('Bad')).rejects.toThrow(KgtmFormatError);
+  });
+  it('dataDir이 없어도 null', async () => {
+    const { fs } = await setup(null, '', { Tables: dir() });
+    expect(await fs.readTable('Item')).toBeNull();
+  });
+  it('writeExport는 exportDir을 만들고 쓴다', async () => {
+    const { root, fs } = await setup(null, '');
+    await fs.writeExport('Item.json', '[1]');
+    expect((root.children.get('Out') as Dir).children.get('Item.json')).toBe('[1]');
+  });
+  it('copy는 에셋 폴더나 copyDir이 없거나 형식이 틀리면 null', async () => {
+    expect((await setup(null, 'A/B')).fs.copy).toBeNull();
+    expect((await setup(dir(), '')).fs.copy).toBeNull();
+    expect((await setup(dir(), '../A')).fs.copy).toBeNull();
+  });
+  it('copy는 Assets 아래 경로에 쓰고 dirName은 마지막 이름', async () => {
+    const target = dir();
+    const { fs } = await setup(dir({ A: dir({ TableDataJ: target }) }), 'A/TableDataJ');
+    expect(fs.copy!.dirName).toBe('TableDataJ');
+    await fs.copy!.write('Item.json', '[2]');
+    expect(target.children.get('Item.json')).toBe('[2]');
+  });
+  it('쓰기가 실패하면 abort를 부르고 오류를 다시 던진다', async () => {
+    const target = dir();
+    const { root, fs } = await setup(dir({ A: dir({ TableDataJ: target }) }), 'A/TableDataJ');
+    writeState.fail = true;
+    writeState.aborted = 0;
+    try {
+      await expect(fs.writeExport('Item.json', '[1]')).rejects.toThrow('디스크 가득');
+      expect(writeState.aborted).toBe(1);
+      await expect(fs.copy!.write('Item.json', '[1]')).rejects.toThrow('디스크 가득');
+      expect(writeState.aborted).toBe(2);
+      expect((root.children.get('Out') as Dir).children.has('Item.json')).toBe(false);
+      expect(target.children.has('Item.json')).toBe(false);
+    } finally {
+      writeState.fail = false;
+    }
+  });
+  it('중간 폴더가 없으면 만들지 않고 던진다', async () => {
+    const assets = dir();
+    const { fs } = await setup(assets, 'A/TableDataJ');
+    await expect(fs.copy!.write('Item.json', '[2]')).rejects.toThrow();
+    expect(assets.children.size).toBe(0);
   });
 });

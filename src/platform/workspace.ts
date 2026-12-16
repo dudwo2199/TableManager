@@ -1,11 +1,8 @@
 import { ExportError } from '../export/convert';
-import type { ExportFs } from '../export/runner';
 import { readTableList } from '../xlsx/readXlsx';
 
 const LIST_FILE_SUFFIX = 'exporter.xlsx';
 const SETTINGS_FILE = 'exporter_settings.json';
-const DATA_DIR = 'Data';
-const EXPORT_DIR = 'Export';
 const ASSETS_PREFIX = '../Assets/';
 
 export function fsAccessSupported(): boolean {
@@ -111,38 +108,4 @@ export async function writeText(dir: FileSystemDirectoryHandle, fileName: string
     }
     throw e;
   }
-}
-
-export function workspaceFs(ws: Workspace, assets: FileSystemDirectoryHandle | null): ExportFs {
-  const segments = ws.copyDir === null ? [] : ws.copyDir.split('/').filter((s) => s !== '');
-  return {
-    dataDirName: DATA_DIR,
-    async readData(fileName) {
-      try {
-        const dir = await ws.root.getDirectoryHandle(DATA_DIR);
-        return await (await (await dir.getFileHandle(fileName)).getFile()).arrayBuffer();
-      } catch (e) {
-        if (e instanceof Error && e.name === 'NotFoundError') return null;
-        if (e instanceof Error && e.name === 'NotReadableError') {
-          throw new ExportError('파일을 열 수 없음 (다른 프로그램에서 사용 중?)');
-        }
-        throw e;
-      }
-    },
-    async writeExport(fileName, text) {
-      const dir = await ws.root.getDirectoryHandle(EXPORT_DIR, { create: true });
-      await writeText(dir, fileName, text);
-    },
-    copy:
-      assets === null || segments.length === 0
-        ? null
-        : {
-            dirName: segments[segments.length - 1],
-            async write(fileName, text) {
-              let dir = assets;
-              for (const seg of segments) dir = await dir.getDirectoryHandle(seg);
-              await writeText(dir, fileName, text);
-            },
-          },
-  };
 }

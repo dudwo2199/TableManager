@@ -4,14 +4,17 @@ import { exportAll as realExportAll } from '../export/runner';
 import { loadHandle as realLoad, saveHandle as realSave, type HandleKey } from '../platform/handleStore';
 import {
   fsAccessSupported as realSupported,
-  openWorkspace as realOpen,
   permissionOf as realPermissionOf,
   requestPermission as realRequest,
-  workspaceFs as realWorkspaceFs,
-  type Workspace,
 } from '../platform/workspace';
-import { openFolder as realOpenFolder, type OpenedFolder } from '../platform/project';
-import ExportPanel, { type AssetsState, type RunOutcome } from './ExportPanel';
+import {
+  openFolder as realOpenFolder,
+  projectExportFs as realProjectExportFs,
+  type OpenedFolder,
+  type ProjectFolder,
+} from '../platform/project';
+import { copyDirError } from '../project/settings';
+import ExportPanel, { type AssetsState, type ExportTarget, type RunOutcome } from './ExportPanel';
 import ImportDialog, { defaultImportDeps, type ImportDeps } from './ImportDialog';
 
 export interface AppDeps {
@@ -21,10 +24,9 @@ export interface AppDeps {
   saveHandle(key: HandleKey, h: FileSystemDirectoryHandle | null): Promise<void>;
   permissionOf: typeof realPermissionOf;
   requestPermission: typeof realRequest;
-  openWorkspace: typeof realOpen;
   openFolder: typeof realOpenFolder;
   importDeps: ImportDeps;
-  workspaceFs: typeof realWorkspaceFs;
+  projectExportFs: typeof realProjectExportFs;
   exportAll: typeof realExportAll;
 }
 
@@ -40,10 +42,9 @@ const defaultDeps: AppDeps = {
   saveHandle: realSave,
   permissionOf: realPermissionOf,
   requestPermission: realRequest,
-  openWorkspace: realOpen,
   openFolder: realOpenFolder,
   importDeps: defaultImportDeps,
-  workspaceFs: realWorkspaceFs,
+  projectExportFs: realProjectExportFs,
   exportAll: realExportAll,
 };
 
@@ -52,11 +53,22 @@ type View =
   | { kind: 'unsupported' }
   | { kind: 'pick'; error: string }
   | { kind: 'regrant'; handle: FileSystemDirectoryHandle; error: string }
-  | { kind: 'ready'; ws: Workspace; revision: number }
   | { kind: 'folder'; folder: OpenedFolder; importing: boolean; revision: number };
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function exportTarget(p: ProjectFolder): ExportTarget {
+  const error = copyDirError(p.settings);
+  const dir = p.settings.unity.copyDir;
+  return {
+    rootName: p.root.name,
+    exportDir: p.settings.exportDir,
+    tables: p.settings.tables,
+    copyDir: error === null && dir !== '' ? dir : null,
+    copyDirError: error,
+  };
 }
 
 function isAbort(e: unknown): boolean {
@@ -91,7 +103,7 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
           kind: 'folder',
           folder,
           importing: false,
-          revision: (v.kind === 'folder' || v.kind === 'ready' ? v.revision : 0) + 1,
+          revision: (v.kind === 'folder' ? v.revision : 0) + 1,
         }));
       } catch (e) {
         setView({ kind: 'pick', error: errText(e) });
@@ -165,8 +177,8 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
   }
 
   async function run(names: string[], onProgress: Parameters<typeof deps.exportAll>[2]): Promise<RunOutcome> {
-    if (view.kind !== 'ready') return { results: [] };
-    const fs = deps.workspaceFs(view.ws, assetsGranted ? assetsHandle : null);
+    if (view.kind !== 'folder' || view.folder.kind !== 'project') return { results: [] };
+    const fs = deps.projectExportFs(view.folder, assetsGranted ? assetsHandle : null);
     return { results: await deps.exportAll(names, fs, onProgress) };
   }
 
@@ -183,7 +195,7 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
     <div className="app">
       <header className="app-head">
         <h1>TableManager</h1>
-        {(view.kind === 'ready' || view.kind === 'folder') && (
+        {view.kind === 'folder' && (
           <button type="button" className="btn" disabled={running} onClick={() => void pickWorkspace()}>
             작업 폴더 바꾸기
           </button>
@@ -217,17 +229,33 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
           />
         )}
         {view.kind === 'folder' && view.folder.kind === 'project' && !view.importing && (
-          <div className="center">
-            <h2 className="panel-title">{view.folder.root.name}</h2>
-            <p className="note">{`테이블 ${view.folder.settings.tables.length}개`}</p>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setView({ ...view, importing: true })}
-            >
-              엑셀에서 가져오기
-            </button>
-          </div>
+          <>
+            <div className="project-head">
+              <div>
+                <h2 className="panel-title">{view.folder.root.name}</h2>
+                <p className="note">{`테이블 ${view.folder.settings.tables.length}개`}</p>
+                {view.folder.settingsError !== null && <p className="error-text">{view.folder.settingsError}</p>}
+              </div>
+              <button
+                type="button"
+                className="btn"
+                disabled={running}
+                onClick={() => setView({ ...view, importing: true })}
+              >
+                엑셀에서 가져오기
+              </button>
+            </div>
+            <ExportPanel
+              key={view.revision}
+              workspace={exportTarget(view.folder)}
+              assets={assets}
+              assetsWarning={assetsWarning}
+              onRunningChange={setRunning}
+              onPickAssets={() => void pickAssets()}
+              onRegrantAssets={() => void regrantAssets()}
+              onRun={run}
+            />
+          </>
         )}
         {view.kind === 'folder' && view.folder.kind === 'project' && view.importing && (
           <ImportDialog
@@ -235,18 +263,6 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
             folder={view.folder}
             deps={deps.importDeps}
             onDone={() => void open(view.folder.root)}
-          />
-        )}
-        {view.kind === 'ready' && (
-          <ExportPanel
-            key={view.revision}
-            workspace={view.ws}
-            assets={assets}
-            assetsWarning={assetsWarning}
-            onRunningChange={setRunning}
-            onPickAssets={() => void pickAssets()}
-            onRegrantAssets={() => void regrantAssets()}
-            onRun={run}
           />
         )}
       </main>

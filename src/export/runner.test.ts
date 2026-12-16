@@ -3,15 +3,20 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parseKgtm } from '../kgtm/format';
+import type { KgtmDoc } from '../kgtm/types';
+import { importXlsx } from '../xlsx/importXlsx';
 import { ExportError } from './convert';
 import { exportAll, exportOne, type ExportFs, type Progress } from './runner';
 
 const FIX = join(__dirname, '../../tests/fixtures');
 
-function load(name: string): ArrayBuffer {
+function load(name: string): KgtmDoc {
   const b = readFileSync(join(FIX, 'xlsx', `${name}.xlsx`));
-  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  return importXlsx(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer).doc;
 }
+
+const BROKEN = Symbol('broken');
 function golden(name: string): string {
   return readFileSync(join(FIX, 'expected', `${name}.json`), 'utf8');
 }
@@ -23,7 +28,7 @@ interface Fake {
 }
 
 function makeFs(
-  files: Record<string, ArrayBuffer>,
+  files: Record<string, KgtmDoc | typeof BROKEN>,
   opts: { writeThrows?: unknown; copy?: 'none' | 'ok' | 'fail'; readThrows?: unknown } = {},
 ): Fake {
   const written = new Map<string, string>();
@@ -31,9 +36,11 @@ function makeFs(
   const copyMode = opts.copy ?? 'ok';
   const fs: ExportFs = {
     dataDirName: 'Data',
-    readData: async (f) => {
+    readTable: async (n) => {
       if (opts.readThrows !== undefined) throw opts.readThrows;
-      return files[f] ?? null;
+      const f = files[n];
+      if (f === BROKEN) return parseKgtm('{');
+      return f ?? null;
     },
     writeExport: async (f, t) => {
       if (opts.writeThrows !== undefined) throw opts.writeThrows;
@@ -55,7 +62,7 @@ function makeFs(
 
 describe('exportOne', () => {
   it('성공', async () => {
-    const { fs, written, copied } = makeFs({ 'PL_CHARACTER.xlsx': load('PL_CHARACTER') });
+    const { fs, written, copied } = makeFs({ PL_CHARACTER: load('PL_CHARACTER') });
     const r = await exportOne('PL_CHARACTER', fs);
     expect(r).toMatchObject({ name: 'PL_CHARACTER', ok: true, message: '완료', sheets: 1, warning: '' });
     expect(r.rows).toBeGreaterThan(0);
@@ -63,7 +70,7 @@ describe('exportOne', () => {
     expect(copied.get('PL_CHARACTER.json')).toBe(golden('PL_CHARACTER'));
   });
   it('복사 대상 없음', async () => {
-    const { fs, written } = makeFs({ 'PL_STAGE.xlsx': load('PL_STAGE') }, { copy: 'none' });
+    const { fs, written } = makeFs({ PL_STAGE: load('PL_STAGE') }, { copy: 'none' });
     const r = await exportOne('PL_STAGE', fs);
     expect(r.ok).toBe(true);
     expect(r.warning).toBe('');
@@ -71,15 +78,25 @@ describe('exportOne', () => {
   });
   it('없는 파일', async () => {
     const r = await exportOne('NOPE', makeFs({}).fs);
-    expect(r).toEqual({ name: 'NOPE', ok: false, message: 'Data/NOPE.xlsx 파일 없음', sheets: 0, rows: 0, warning: '' });
+    expect(r).toEqual({ name: 'NOPE', ok: false, message: 'Data/NOPE.kgtm 파일 없음', sheets: 0, rows: 0, warning: '' });
   });
   it('깨진 파일', async () => {
-    const r = await exportOne('BAD', makeFs({ 'BAD.xlsx': new Uint8Array([1, 2, 3]).buffer }).fs);
+    const r = await exportOne('BAD', makeFs({ BAD: BROKEN }).fs);
     expect(r.ok).toBe(false);
-    expect(r.message).toBe('파일을 열 수 없음 (다른 프로그램에서 사용 중?)');
+    expect(r.message).toMatch(/^테이블 파일을 읽을 수 없음: /);
+  });
+  it('출력 열의 수식 오류는 위치와 함께 실패', async () => {
+    const doc = structuredClone(load('PL_STAGE'));
+    // 데이터 5행 D열(출력 열)을 =1/0으로 바꾼다(앞 열이 이 셀을 참조하면 오류가 번지므로 마지막 출력 열).
+    doc.sheets[0].rows[4][3] = '=1/0';
+    const { fs, written } = makeFs({ DIV: doc });
+    const r = await exportOne('DIV', fs);
+    expect(r.ok).toBe(false);
+    expect(r.message).toBe(`${doc.sheets[0].name} — D5: 수식 오류 (#DIV/0!)`);
+    expect(written.size).toBe(0);
   });
   it('시트 오류: 저장·복사 안 함', async () => {
-    const { fs, written, copied } = makeFs({ 'ERR_EMPTY_FIELD.xlsx': load('ERR_EMPTY_FIELD') });
+    const { fs, written, copied } = makeFs({ ERR_EMPTY_FIELD: load('ERR_EMPTY_FIELD') });
     const r = await exportOne('ERR_EMPTY_FIELD', fs);
     expect(r).toMatchObject({ ok: false, message: 'Main — C열: 필드명(4행)이 비어 있음', sheets: 0, rows: 0, warning: '' });
     expect(written.size).toBe(0);
@@ -87,7 +104,7 @@ describe('exportOne', () => {
   });
   it('저장 실패', async () => {
     const { fs, copied } = makeFs(
-      { 'PL_STAGE.xlsx': load('PL_STAGE') },
+      { PL_STAGE: load('PL_STAGE') },
       { writeThrows: new Error('디스크 가득') },
     );
     const r = await exportOne('PL_STAGE', fs);
@@ -95,7 +112,7 @@ describe('exportOne', () => {
     expect(copied.size).toBe(0);
   });
   it('복사 실패는 경고', async () => {
-    const { fs } = makeFs({ 'PL_STAGE.xlsx': load('PL_STAGE') }, { copy: 'fail' });
+    const { fs } = makeFs({ PL_STAGE: load('PL_STAGE') }, { copy: 'fail' });
     const r = await exportOne('PL_STAGE', fs);
     expect(r.ok).toBe(true);
     expect(r.message).toBe('완료');
@@ -120,8 +137,8 @@ describe('exportOne', () => {
 describe('exportAll', () => {
   it('순서대로, 실패해도 계속, 진행 콜백', async () => {
     const { fs } = makeFs({
-      'BAD.xlsx': new Uint8Array([1, 2, 3]).buffer,
-      'PL_STAGE.xlsx': load('PL_STAGE'),
+      BAD: BROKEN,
+      PL_STAGE: load('PL_STAGE'),
     });
     const events: Progress[] = [];
     const results = await exportAll(['BAD', 'PL_STAGE'], fs, (p) => events.push(p));

@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { HyperFormula } from 'hyperformula';
+import { describe, expect, it, vi } from 'vitest';
 import type { KgtmCell, KgtmDoc } from '../kgtm/types';
 import { computeDoc, engineFormula, unsupportedFunctions } from './engine';
 
@@ -16,6 +17,17 @@ function first(sheets: [string, KgtmCell[][]][], row = 1, col = 1) {
 }
 
 describe('computeDoc', () => {
+  it('값을 읽은 뒤 엔진을 정리한다', () => {
+    const spy = vi.spyOn(HyperFormula.prototype, 'destroy');
+    try {
+      const sheets = computeDoc(doc(['def', [['=1+2']]]));
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(sheets[0].cell(1, 1)).toBe(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('같은 시트 참조와 문자열 연결', () => {
     const rows: KgtmCell[][] = [['=100+A5', '="KEY_HERO_NAME_"&A5'], [], [], [], [1]];
     expect(first([['def', rows]])).toBe(101);

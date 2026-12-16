@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event';
 import App, { type AppDeps } from './App';
 import { ExportError } from '../export/convert';
 import type { ExportResult, Progress } from '../export/runner';
-import type { OpenedFolder } from '../platform/project';
+import type { OpenedFolder, ProjectFolder } from '../platform/project';
 import type { ImportDeps } from './ImportDialog';
-import type { Permission, Workspace } from '../platform/workspace';
+import type { Permission } from '../platform/workspace';
+import { copyDirError, type ProjectSettings } from '../project/settings';
 
 afterEach(cleanup);
 
@@ -14,15 +15,16 @@ const handle = (name: string) => ({ name }) as unknown as FileSystemDirectoryHan
 const WS_HANDLE = handle('GameData');
 const ASSETS_HANDLE = handle('Assets');
 
-function workspace(over: Partial<Workspace> = {}): Workspace {
-  return {
-    root: WS_HANDLE,
-    listFile: 'PL_EXPORTER.xlsx',
-    tables: ['PL_CHARACTER', 'PL_STAGE'],
-    copyDir: '0_Common/TableDataJ',
-    copyDirError: null,
-    ...over,
+function project(over: { root?: FileSystemDirectoryHandle; tables?: string[]; copyDir?: string } = {}): ProjectFolder {
+  const copyDir = over.copyDir ?? '0_Common/TableDataJ';
+  const settings: ProjectSettings = {
+    version: 1,
+    dataDir: 'Data',
+    exportDir: 'Export',
+    tables: over.tables ?? ['PL_CHARACTER', 'PL_STAGE'],
+    unity: { copyDir, mapDir: copyDir },
   };
+  return { kind: 'project', root: over.root ?? WS_HANDLE, settings, settingsError: null };
 }
 
 function okResult(name: string, over: Partial<ExportResult> = {}): ExportResult {
@@ -33,7 +35,7 @@ interface Opts {
   supported?: boolean;
   saved?: Partial<Record<'workspace' | 'assets', FileSystemDirectoryHandle>>;
   perms?: Map<FileSystemDirectoryHandle, Permission>;
-  ws?: Workspace;
+  folder?: ProjectFolder;
   results?: ExportResult[];
   assetsLoadFails?: boolean;
 }
@@ -41,7 +43,7 @@ interface Opts {
 function makeDeps(o: Opts = {}) {
   const saved = { ...o.saved };
   const perms = o.perms ?? new Map<FileSystemDirectoryHandle, Permission>();
-  const ws = o.ws ?? workspace();
+  const folder = o.folder ?? project();
   const deps = {
     fsAccessSupported: vi.fn(() => o.supported ?? true),
     pickDirectory: vi.fn(async () => WS_HANDLE),
@@ -57,12 +59,11 @@ function makeDeps(o: Opts = {}) {
       perms.set(h, 'granted');
       return true;
     }),
-    openWorkspace: vi.fn(async () => ws),
-    openFolder: vi.fn(async (): Promise<OpenedFolder> => ({ kind: 'legacy', root: ws.root, tables: ws.tables, copyDir: ws.copyDir })),
+    openFolder: vi.fn(async (): Promise<OpenedFolder> => folder),
     importDeps: {} as ImportDeps,
-    workspaceFs: vi.fn((_w: Workspace, assets: FileSystemDirectoryHandle | null) => ({
+    projectExportFs: vi.fn((_p: ProjectFolder, assets: FileSystemDirectoryHandle | null) => ({
       dataDirName: 'Data',
-      readData: async () => null,
+      readTable: async () => null,
       writeExport: async () => {},
       copy: assets ? { dirName: 'TableDataJ', write: async () => {} } : null,
     })),
@@ -103,7 +104,7 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App deps={deps} />);
     const btn = await screen.findByRole('button', { name: '권한 다시 허락' });
-    expect(deps.openWorkspace).not.toHaveBeenCalled();
+    expect(deps.openFolder).not.toHaveBeenCalled();
     await user.click(btn);
     expect(await screen.findByRole('checkbox', { name: 'PL_CHARACTER' })).toBeTruthy();
     expect(deps.requestPermission).toHaveBeenCalledWith(WS_HANDLE);
@@ -125,8 +126,7 @@ describe('App', () => {
   });
 });
 
-// Phase 1 내보내기 화면은 legacy 폴더가 가져오기 화면으로 바뀌어 지금은 닿지 않는다. Task 8이 프로젝트 폴더에 다시 연결하며 되살린다.
-describe.skip('App (Phase 1 내보내기 화면)', () => {
+describe('App (프로젝트 폴더 내보내기 화면)', () => {
   it('Unity 에셋 폴더 권한이 prompt면 전용 버튼을 보이고 누르면 사라진다', async () => {
     const deps = makeDeps({
       saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE },
@@ -182,6 +182,7 @@ describe.skip('App (Phase 1 내보내기 화면)', () => {
     expect(screen.getByText(/시트 1개, 3행\./)).toBeTruthy();
     expect(screen.getByText(/Unity 폴더에도 복사했어요\./)).toBeTruthy();
     expect(deps.exportAll.mock.calls[0][0]).toEqual(['PL_CHARACTER', 'PL_STAGE']);
+    expect(deps.projectExportFs).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project' }), ASSETS_HANDLE);
     // 선택 유지, 다시 내보내기 가능
     expect((screen.getByRole('checkbox', { name: 'PL_STAGE' }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole('button', { name: '내보내기' }) as HTMLButtonElement).disabled).toBe(false);
@@ -200,7 +201,7 @@ describe.skip('App (Phase 1 내보내기 화면)', () => {
   });
 
   it('복사 대상이 없으면 첫 문장만 보인다', async () => {
-    const deps = makeDeps({ saved: { workspace: WS_HANDLE }, ws: workspace({ copyDir: null }) });
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder: project({ copyDir: '' }) });
     const user = userEvent.setup();
     render(<App deps={deps} />);
     expect(await screen.findByText('exporter_settings.json에 복사 위치가 없어요. 복사는 건너뛰어요.')).toBeTruthy();
@@ -222,7 +223,7 @@ describe.skip('App (Phase 1 내보내기 화면)', () => {
 
   it('목록 파일 오류는 그 메시지로 보인다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
-    deps.openWorkspace.mockRejectedValueOnce(new ExportError('*EXPORTER.xlsx 목록 파일 없음'));
+    deps.openFolder.mockRejectedValueOnce(new ExportError('*EXPORTER.xlsx 목록 파일 없음'));
     render(<App deps={deps} />);
     expect(await screen.findByText('*EXPORTER.xlsx 목록 파일 없음')).toBeTruthy();
   });
@@ -232,7 +233,7 @@ describe.skip('App (Phase 1 내보내기 화면)', () => {
     const user = userEvent.setup();
     render(<App deps={deps} />);
     await screen.findByRole('checkbox', { name: 'PL_STAGE' });
-    deps.openWorkspace.mockResolvedValueOnce(workspace({ tables: ['NEW_TABLE'] }));
+    deps.openFolder.mockResolvedValueOnce(project({ tables: ['NEW_TABLE'] }));
     await user.click(screen.getByRole('button', { name: '작업 폴더 바꾸기' }));
     expect(await screen.findByRole('checkbox', { name: 'NEW_TABLE' })).toBeTruthy();
     expect(within(document.body).queryByRole('checkbox', { name: 'PL_STAGE' })).toBeNull();
@@ -267,7 +268,7 @@ describe.skip('App (Phase 1 내보내기 화면)', () => {
   });
 
   it('복사 위치가 없으면 복사 관련 문구가 하나도 없다', async () => {
-    const deps = makeDeps({ saved: { workspace: WS_HANDLE }, ws: workspace({ copyDir: null }) });
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder: project({ copyDir: '' }) });
     const user = userEvent.setup();
     render(<App deps={deps} />);
     await user.click(await screen.findByRole('button', { name: '내보내기' }));
@@ -340,16 +341,14 @@ describe.skip('App (Phase 1 내보내기 화면)', () => {
     expect(await screen.findByText('GameData/Export')).toBeTruthy();
     cleanup();
     const other = handle('MyData');
-    render(<App deps={makeDeps({ saved: { workspace: other }, ws: workspace({ root: other }) })} />);
+    render(<App deps={makeDeps({ saved: { workspace: other }, folder: project({ root: other }) })} />);
     expect(await screen.findByText('MyData/Export')).toBeTruthy();
   });
 
   it('copyDir 형식 오류는 안내 메시지로 보인다', async () => {
-    const msg = 'exporter_settings.json의 copyDir 형식이 맞지 않아요: D:/x';
-    const deps = makeDeps({
-      saved: { workspace: WS_HANDLE },
-      ws: workspace({ copyDir: null, copyDirError: msg }),
-    });
+    const folder = project({ copyDir: 'D:/x' });
+    const msg = copyDirError(folder.settings)!;
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder });
     render(<App deps={deps} />);
     expect(await screen.findByText(msg)).toBeTruthy();
   });

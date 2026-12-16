@@ -1,9 +1,12 @@
-import { readXlsxSheets } from '../xlsx/readXlsx';
+import { computeDoc } from '../formula/engine';
+import { KgtmFormatError } from '../kgtm/format';
+import type { KgtmDoc } from '../kgtm/types';
 import { convertTable, ExportError } from './convert';
 
 export interface ExportFs {
   dataDirName: string;
-  readData(fileName: string): Promise<ArrayBuffer | null>;
+  /** 없으면 null. 형식이 틀리면 KgtmFormatError를 던진다. */
+  readTable(name: string): Promise<KgtmDoc | null>;
   writeExport(fileName: string, text: string): Promise<void>;
   copy: null | { dirName: string; write(fileName: string, text: string): Promise<void> };
 }
@@ -30,18 +33,19 @@ function errText(e: unknown): string {
 }
 
 async function exportOneInner(name: string, fs: ExportFs): Promise<ExportResult> {
-  let data: ArrayBuffer | null;
+  let doc: KgtmDoc | null;
   try {
-    data = await fs.readData(`${name}.xlsx`);
+    doc = await fs.readTable(name);
   } catch (e) {
+    if (e instanceof KgtmFormatError) return fail(name, `테이블 파일을 읽을 수 없음: ${e.message}`);
     if (e instanceof ExportError) return fail(name, e.message);
     throw e;
   }
-  if (data === null) return fail(name, `${fs.dataDirName}/${name}.xlsx 파일 없음`);
+  if (doc === null) return fail(name, `${fs.dataDirName}/${name}.kgtm 파일 없음`);
 
   let converted: ReturnType<typeof convertTable>;
   try {
-    converted = convertTable(readXlsxSheets(data));
+    converted = convertTable(computeDoc(doc));
   } catch (e) {
     if (e instanceof ExportError) return fail(name, e.message);
     throw e;

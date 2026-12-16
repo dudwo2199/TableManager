@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { serializeKgtm } from '../src/kgtm/format';
+import { importXlsx } from '../src/xlsx/importXlsx';
 
-const fx = (p: string) => readFileSync(`tests/fixtures/${p}`);
-const b64 = (b: Buffer) => b.toString('base64');
+// 골든 xlsx를 가져오기와 같은 경로로 .kgtm 텍스트로 만든다.
+function kgtmOf(name: string): string {
+  const b = readFileSync(`tests/fixtures/xlsx/${name}.xlsx`);
+  return serializeKgtm(importXlsx(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer).doc);
+}
 
 test('작업 폴더와 Unity 폴더를 고르고 내보내면 골든과 같은 JSON이 나온다', async ({ page }) => {
   // 폴더 선택창 대신 OPFS 폴더를 차례로(GameData, Assets) 돌려준다.
@@ -20,26 +25,24 @@ test('작업 폴더와 Unity 폴더를 고르고 내보내면 골든과 같은 J
   await page.evaluate(
     async (files) => {
       const root = await navigator.storage.getDirectory();
-      const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-      const put = async (dir: FileSystemDirectoryHandle, name: string, data: BufferSource | string) => {
+      const put = async (dir: FileSystemDirectoryHandle, name: string, data: string) => {
         const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
         await w.write(data);
         await w.close();
       };
       const game = await root.getDirectoryHandle('GameData', { create: true });
       const data = await game.getDirectoryHandle('Data', { create: true });
-      await put(game, 'TF_EXPORTER.xlsx', bytes(files.list));
-      await put(game, 'exporter_settings.json', '{"copyDir": "../Assets/TableDataJ"}');
-      await put(data, 'PL_CHARACTER.xlsx', bytes(files.character));
-      await put(data, 'PL_STAGE.xlsx', bytes(files.stage));
+      await put(
+        game,
+        'tablemanager.json',
+        JSON.stringify({ tables: ['PL_CHARACTER', 'PL_STAGE'], unity: { copyDir: 'TableDataJ' } }),
+      );
+      await put(data, 'PL_CHARACTER.kgtm', files.character);
+      await put(data, 'PL_STAGE.kgtm', files.stage);
       const assets = await root.getDirectoryHandle('Assets', { create: true });
       await assets.getDirectoryHandle('TableDataJ', { create: true });
     },
-    {
-      list: b64(fx('xlsx/TF_EXPORTER.xlsx')),
-      character: b64(fx('xlsx/PL_CHARACTER.xlsx')),
-      stage: b64(fx('xlsx/PL_STAGE.xlsx')),
-    },
+    { character: kgtmOf('PL_CHARACTER'), stage: kgtmOf('PL_STAGE') },
   );
 
   await page.getByRole('button', { name: '작업 폴더 고르기' }).click();
@@ -57,4 +60,7 @@ test('작업 폴더와 Unity 폴더를 고르고 내보내면 골든과 같은 J
   const golden = readFileSync('tests/fixtures/expected/PL_CHARACTER.json', 'utf8');
   expect(await read(['GameData', 'Export', 'PL_CHARACTER.json'])).toBe(golden);
   expect(await read(['Assets', 'TableDataJ', 'PL_CHARACTER.json'])).toBe(golden);
+  const stage = readFileSync('tests/fixtures/expected/PL_STAGE.json', 'utf8');
+  expect(await read(['GameData', 'Export', 'PL_STAGE.json'])).toBe(stage);
+  expect(await read(['Assets', 'TableDataJ', 'PL_STAGE.json'])).toBe(stage);
 });

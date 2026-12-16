@@ -73,7 +73,11 @@ export function computedSheets(doc: KgtmDoc, hf: HyperFormula): SheetData[] {
 
 export function computeDoc(doc: KgtmDoc): SheetData[] {
   const hf = createEngine(doc);
-  return computedSheets(doc, hf);
+  try {
+    return computedSheets(doc, hf);
+  } finally {
+    hf.destroy();
+  }
 }
 
 let functionNames: Set<string> | null = null;

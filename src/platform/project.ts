@@ -1,7 +1,9 @@
 import { ExportError } from '../export/convert';
+import type { ExportFs } from '../export/runner';
 import { parseKgtm, serializeKgtm } from '../kgtm/format';
 import type { KgtmDoc } from '../kgtm/types';
 import {
+  copyDirError,
   parseSettings,
   SettingsError,
   serializeSettings,
@@ -152,4 +154,32 @@ export async function readDataXlsx(
     if (isNotFound(e)) return null;
     throw e;
   }
+}
+
+/**
+ * 내보내기용 파일 접근. 읽기는 `<dataDir>/<이름>.kgtm`, 쓰기는 `<exportDir>`(없으면 만든다).
+ * Unity 복사는 에셋 폴더가 있고 `unity.copyDir`이 올바를 때만: `assets/<copyDir>`가 이미 있어야 하고 중간 폴더는 만들지 않는다.
+ */
+export function projectExportFs(p: ProjectFolder, assets: FileSystemDirectoryHandle | null): ExportFs {
+  const { copyDir } = p.settings.unity;
+  const segments = copyDirError(p.settings) === null ? copyDir.split('/').filter((s) => s !== '') : [];
+  return {
+    dataDirName: p.settings.dataDir,
+    readTable: (name) => readTable(p, name),
+    async writeExport(fileName, text) {
+      const dir = (await subDir(p.root, p.settings.exportDir, true))!;
+      await writeText(dir, fileName, text);
+    },
+    copy:
+      assets === null || segments.length === 0
+        ? null
+        : {
+            dirName: segments[segments.length - 1],
+            async write(fileName, text) {
+              let dir = assets;
+              for (const seg of segments) dir = await dir.getDirectoryHandle(seg);
+              await writeText(dir, fileName, text);
+            },
+          },
+  };
 }

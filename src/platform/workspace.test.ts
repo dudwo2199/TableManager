@@ -7,9 +7,8 @@ import {
   permissionOf,
   requestPermission,
   toAssetsRelative,
-  workspaceFs,
 } from './workspace';
-import { dir, handle, writeState, type Dir } from './fakeFs.testutil';
+import { dir, handle } from './fakeFs.testutil';
 
 function listXlsx(names: string[]): Uint8Array {
   const ws = XLSX.utils.aoa_to_sheet([['', '이름'], ...names.map((n) => ['', n])]);
@@ -109,80 +108,5 @@ describe('openWorkspace', () => {
   it('폴더 안의 이름이 같은 항목은 목록 파일로 보지 않는다', async () => {
     const root = dir({ 'X_EXPORTER.xlsx': dir() });
     await expect(openWorkspace(handle(root))).rejects.toThrow('목록 파일 없음');
-  });
-});
-
-describe('workspaceFs', () => {
-  async function setup(assets: Dir | null, copyDir: string | null) {
-    const root = dir({ 'T_EXPORTER.xlsx': listXlsx(['Item']), Data: dir({ 'Item.xlsx': new Uint8Array([1, 2, 3]) }) });
-    const ws = await openWorkspace(handle(root));
-    ws.copyDir = copyDir;
-    return { root, fs: workspaceFs(ws, assets ? handle(assets) : null) };
-  }
-
-  it('readData는 Data 안 파일, 없으면 null', async () => {
-    const { fs } = await setup(null, null);
-    expect(fs.dataDirName).toBe('Data');
-    expect(new Uint8Array((await fs.readData('Item.xlsx'))!)).toEqual(new Uint8Array([1, 2, 3]));
-    expect(await fs.readData('Nope.xlsx')).toBeNull();
-  });
-  it('NotReadableError는 기존 도구의 메시지로 바뀌어 던져진다', async () => {
-    const root = dir({ 'T_EXPORTER.xlsx': listXlsx(['Item']), Data: dir({ 'Item.xlsx': new Uint8Array([1]) }) });
-    const ws = await openWorkspace(handle(root));
-    const locked = new Error('locked');
-    locked.name = 'NotReadableError';
-    const h = handle(root, {
-      async getDirectoryHandle() {
-        throw locked;
-      },
-    });
-    const fs = workspaceFs({ ...ws, root: h }, null);
-    await expect(fs.readData('Item.xlsx')).rejects.toThrow(ExportError);
-    await expect(fs.readData('Item.xlsx')).rejects.toThrow('파일을 열 수 없음 (다른 프로그램에서 사용 중?)');
-  });
-  it('Data 폴더가 없어도 null', async () => {
-    const root = dir({ 'T_EXPORTER.xlsx': listXlsx(['Item']) });
-    const fs = workspaceFs(await openWorkspace(handle(root)), null);
-    expect(await fs.readData('Item.xlsx')).toBeNull();
-  });
-  it('writeExport는 Export를 만들고 쓴다', async () => {
-    const { root, fs } = await setup(null, null);
-    await fs.writeExport('Item.json', '[1]');
-    const exp = root.children.get('Export') as Dir;
-    expect(exp.children.get('Item.json')).toBe('[1]');
-  });
-  it('copy는 assets나 copyDir이 없으면 null', async () => {
-    expect((await setup(null, 'A/B')).fs.copy).toBeNull();
-    expect((await setup(dir(), null)).fs.copy).toBeNull();
-  });
-  it('copy는 Assets 아래 경로에 쓰고 dirName은 마지막 이름', async () => {
-    const target = dir();
-    const assets = dir({ A: dir({ TableDataJ: target }) });
-    const { fs } = await setup(assets, 'A/TableDataJ');
-    expect(fs.copy!.dirName).toBe('TableDataJ');
-    await fs.copy!.write('Item.json', '[2]');
-    expect(target.children.get('Item.json')).toBe('[2]');
-  });
-  it('쓰기가 실패하면 abort를 부르고 오류를 다시 던진다', async () => {
-    const target = dir();
-    const { root, fs } = await setup(dir({ A: dir({ TableDataJ: target }) }), 'A/TableDataJ');
-    writeState.fail = true;
-    writeState.aborted = 0;
-    try {
-      await expect(fs.writeExport('Item.json', '[1]')).rejects.toThrow('디스크 가득');
-      expect(writeState.aborted).toBe(1);
-      await expect(fs.copy!.write('Item.json', '[1]')).rejects.toThrow('디스크 가득');
-      expect(writeState.aborted).toBe(2);
-      expect((root.children.get('Export') as Dir).children.has('Item.json')).toBe(false);
-      expect(target.children.has('Item.json')).toBe(false);
-    } finally {
-      writeState.fail = false;
-    }
-  });
-  it('중간 폴더가 없으면 만들지 않고 던진다', async () => {
-    const assets = dir();
-    const { fs } = await setup(assets, 'A/TableDataJ');
-    await expect(fs.copy!.write('Item.json', '[2]')).rejects.toThrow();
-    expect(assets.children.size).toBe(0);
   });
 });

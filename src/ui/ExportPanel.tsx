@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { ExportResult, Progress } from '../export/runner';
-import type { Workspace } from '../platform/workspace';
 
 export interface AssetsState {
   /** 저장된 에셋 폴더 핸들이 있고 쓸 수 있으면 true */
@@ -16,8 +15,19 @@ export interface RunOutcome {
 /** 실행을 시작할 때 정해진다: 복사됨 / 에셋 폴더가 없어 건너뜀 / 복사 위치 없음. */
 type CopyState = 'done' | 'skipped-no-assets' | 'not-configured';
 
+/** 내보내기 화면이 보여 줄 작업 폴더 정보. */
+export interface ExportTarget {
+  rootName: string;
+  exportDir: string;
+  tables: string[];
+  /** Assets 기준 상대 경로. 복사하지 않으면 null. */
+  copyDir: string | null;
+  /** copyDir을 쓸 수 없을 때의 안내. 없으면 null. */
+  copyDirError: string | null;
+}
+
 interface Props {
-  workspace: Workspace;
+  workspace: ExportTarget;
   assets: AssetsState;
   /** 고른 에셋 폴더에 대한 경고. 없으면 빈 문자열. */
   assetsWarning: string;
@@ -107,7 +117,7 @@ export default function ExportPanel({ workspace, assets, assetsWarning, onRunnin
           <div className="settings">
             <div>
               <p className="label">저장 위치</p>
-              <p className="path">{`${workspace.root.name}/Export`}</p>
+              <p className="path">{`${workspace.rootName}/${workspace.exportDir}`}</p>
             </div>
             <div>
               <p className="label">Unity로 복사</p>
