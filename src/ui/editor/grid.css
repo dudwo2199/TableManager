@@ -1,0 +1,246 @@
+/* 표 그리드와 수식줄(시안 Main.dc.html). 색은 app.css 변수를 쓰고, 그리드에만 쓰는 색은 여기서 정한다. */
+.grid,
+.formula-bar {
+  --g-head-text: #7f8798;
+  --g-band: #1e222b;
+  --g-band-line: #3a4152;
+  --g-desc: #b5bbc8;
+  --g-dim: #666e80;
+  --g-formula: #7cc4d8;
+  --g-active-bg: #243341;
+  --g-range-bg: #222b36;
+  --g-err-bg: #2a1e23;
+}
+
+.grid {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--panel);
+  overscroll-behavior: contain;
+}
+
+.grid-canvas {
+  position: relative;
+}
+
+.g {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.g th,
+.g td {
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 10px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  background: var(--panel);
+}
+
+.g td.gap,
+.g th.gap,
+.g .gap-row td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* 열 머리(A, B, …) */
+.g thead th {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  height: 26px;
+  background: var(--sub);
+  color: var(--g-head-text);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.g thead th.out {
+  color: var(--accent);
+}
+
+.g thead th.fc {
+  z-index: 7;
+}
+
+.g thead th.corner {
+  left: 0;
+  z-index: 8;
+}
+
+/* 행 번호 */
+.g tbody th.rh {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  padding: 0 8px 0 0;
+  text-align: right;
+  background: var(--sub);
+  color: var(--g-head-text);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.g tbody th.rh.fr {
+  z-index: 5;
+}
+
+.g th.on {
+  color: var(--text);
+}
+
+/* 틀 고정 */
+.g td.fc {
+  position: sticky;
+  z-index: 1;
+}
+
+.g td.fr {
+  position: sticky;
+  z-index: 2;
+}
+
+.g td.fr.fc {
+  z-index: 3;
+}
+
+/* 1~4행 머리 띠 */
+.g tr.band td {
+  background: var(--g-band);
+}
+
+.g tr.band4 td,
+.g tr.band4 th {
+  border-bottom: 2px solid var(--g-band-line);
+}
+
+.g tr.desc td {
+  color: var(--g-desc);
+}
+
+.g tr.band4 td {
+  font-weight: 600;
+}
+
+.g td.lit {
+  color: var(--accent);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* 셀 내용 */
+.g td.fx {
+  color: var(--g-formula);
+}
+
+.g td.num {
+  text-align: right;
+}
+
+.g td.dim {
+  color: var(--g-dim);
+}
+
+.g td.err {
+  color: var(--fail);
+  background: var(--g-err-bg);
+}
+
+/* 선택 */
+.g td.sel {
+  background: var(--g-range-bg);
+}
+
+.g td.active {
+  background: var(--g-active-bg);
+  outline: 2px solid var(--g-formula);
+  outline-offset: -2px;
+}
+
+/* 편집 칸: 평소에는 보이지 않고 포커스만 받는다(글자 입력·한글 조합). */
+.grid-editor {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  outline: none;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--g-active-bg);
+  color: var(--text);
+  font: 400 13px 'IBM Plex Sans KR', sans-serif;
+}
+
+.grid-editor.on {
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow: inset 0 0 0 2px var(--g-formula);
+}
+
+/* 수식줄 */
+.formula-bar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+  background: var(--sub);
+}
+
+.fb-addr {
+  width: 72px;
+  box-sizing: border-box;
+  background: var(--panel);
+  border: 0;
+  border-right: 1px solid var(--line);
+  color: var(--text);
+  font: 500 13px 'IBM Plex Mono', monospace;
+  text-align: center;
+}
+
+.fb-fx {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  color: var(--g-formula);
+  font: italic 500 13px 'IBM Plex Mono', monospace;
+}
+
+.fb-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--g-formula);
+  font: 400 14px 'IBM Plex Mono', monospace;
+  padding: 10px 4px;
+}
+
+.fb-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.fb-result {
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  color: var(--dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.fb-result.err {
+  color: var(--fail);
+}

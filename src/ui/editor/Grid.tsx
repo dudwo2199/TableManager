@@ -1,0 +1,555 @@
+import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type { TableModel } from '../../editor/model';
+import type { RawCell } from '../../export/sheet';
+import { colLetter, isFlagged } from '../../export/convert';
+import { formatTemporal } from '../../export/temporal';
+import { displayText, editedCell } from '../../kgtm/format';
+import type { KgtmCell } from '../../kgtm/types';
+import './grid.css';
+
+/** 고른 범위(1부터). (row, col)이 활성 셀, (row2, col2)가 반대쪽 끝. */
+export interface Selection {
+  row: number;
+  col: number;
+  row2: number;
+  col2: number;
+}
+
+export const ROW_H = 30;
+export const HEAD_H = 26;
+export const ROW_HEAD_W = 52;
+export const DEFAULT_COL_W = 100;
+const OVERSCAN_ROWS = 5;
+const OVERSCAN_COLS = 2;
+const EXTRA_ROWS = 50;
+const EXTRA_COLS = 5;
+const BAND_ROWS = 4;
+const BAND_TITLES = ['출력 여부', '예약', '설명', '필드명'];
+const FALLBACK_VIEWPORT = { width: 1200, height: 800 };
+
+/** 모델이 바뀔 때마다 다시 그린다. 바뀐 횟수를 돌려준다. */
+export function useModelRevision(model: TableModel): number {
+  const [rev, bump] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => model.subscribe(bump), [model]);
+  return rev;
+}
+
+/** 계산값을 셀에 보이는 글자로. */
+export function valueText(v: RawCell): string {
+  if (v === null) return '';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (typeof v === 'number' || typeof v === 'string') return String(v);
+  if (v.kind === 'error') return v.code;
+  return formatTemporal(v.serial, v.kind);
+}
+
+export function isFormulaCell(cell: KgtmCell): boolean {
+  if (typeof cell === 'string') return cell.startsWith('=');
+  return cell !== null && typeof cell === 'object' && typeof cell.v === 'string';
+}
+
+/** 편집한 글자를 셀에 쓴다. 원래 글자와 같으면 아무것도 하지 않는다(false). */
+export function commitText(model: TableModel, sheet: number, row: number, col: number, text: string): boolean {
+  const prev = model.input(sheet, row, col);
+  if (text === displayText(prev)) return false;
+  model.setCell(sheet, row, col, editedCell(prev, text));
+  return true;
+}
+
+interface Editing {
+  sheet: number;
+  row: number;
+  col: number;
+  /** enter: 글자를 쳐서 시작(화살표가 확정·이동). edit: F2·더블클릭(화살표는 글자 안에서 움직인다). */
+  mode: 'enter' | 'edit';
+  original: string;
+  draft: string;
+}
+
+export interface GridProps {
+  model: TableModel;
+  sheet: number;
+  selection: Selection;
+  onSelect: (sel: Selection) => void;
+  /** 그리드에서 셀 내용을 바꾼 뒤(편집 확정, Delete) 바뀐 범위로 불린다. */
+  onEdit?: (range: Selection) => void;
+  /** 보이는 영역 크기(px). 없으면 스크롤 영역을 잰다(테스트·고정 크기용). */
+  viewport?: { width: number; height: number };
+}
+
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+
+interface RowContext {
+  model: TableModel;
+  sheet: number;
+  cols: number[];
+  flagged: Map<number, boolean>;
+  frozenRows: number;
+  frozenCols: number;
+  contentCols: number;
+  lefts: number[];
+  leftGap: boolean;
+  rightGap: boolean;
+}
+
+interface RowProps {
+  r: number;
+  ctx: RowContext;
+  /** 이 행에서 고른 열 범위(없으면 selFrom > selTo). */
+  selFrom: number;
+  selTo: number;
+  /** 이 행의 활성 셀 열(없으면 0). */
+  activeCol: number;
+}
+
+const rowClass = (r: number) => {
+  const cls: string[] = [];
+  if (r <= BAND_ROWS) cls.push('band');
+  if (r === 3) cls.push('desc');
+  if (r === BAND_ROWS) cls.push('band4');
+  return cls.join(' ') || undefined;
+};
+
+/** 한 행. 스크롤할 때 계속 보이는 행은 다시 그리지 않는다. */
+const GridRow = memo(function GridRow({ r, ctx, selFrom, selTo, activeCol }: RowProps) {
+  const { model, sheet, cols, flagged, frozenRows, frozenCols, contentCols, lefts } = ctx;
+  const fr = r <= frozenRows;
+  const top = HEAD_H + (r - 1) * ROW_H;
+
+  const renderCell = (c: number): ReactNode => {
+    const input = model.input(sheet, r, c);
+    const v = model.value(sheet, r, c);
+    const out = flagged.get(c)!;
+    const fc = c <= frozenCols;
+    const selected = c >= selFrom && c <= selTo;
+    const error = v !== null && typeof v === 'object' && v.kind === 'error';
+    let text = valueText(v);
+    const cls: string[] = [];
+    if (r === 1) {
+      if (out) {
+        text = '● 출력';
+        cls.push('lit');
+      } else if (c <= contentCols) text = '○ 안 함';
+    }
+    if (!out) cls.push('dim');
+    if (isFormulaCell(input)) cls.push('fx');
+    if (r !== 1 && (typeof v === 'number' || (v !== null && typeof v === 'object' && v.kind !== 'error'))) cls.push('num');
+    if (error) cls.push('err');
+    if (fr) cls.push('fr');
+    if (fc) cls.push('fc');
+    if (selected) cls.push('sel');
+    if (c === activeCol) cls.push('active');
+    const style: CSSProperties = {};
+    if (fr) style.top = top;
+    if (fc) style.left = ROW_HEAD_W + lefts[c - 1];
+    return (
+      <td
+        key={c}
+        data-row={r}
+        data-col={c}
+        data-addr={`${colLetter(c)}${r}`}
+        className={cls.join(' ')}
+        style={style}
+        aria-invalid={error ? 'true' : undefined}
+        aria-selected={selected ? 'true' : undefined}
+      >
+        {text}
+      </td>
+    );
+  };
+
+  const headCls = ['rh'];
+  if (fr) headCls.push('fr');
+  if (selFrom <= selTo) headCls.push('on');
+  return (
+    <tr className={rowClass(r)}>
+      <th
+        scope="row"
+        className={headCls.join(' ')}
+        style={fr ? { top } : undefined}
+        title={r <= BAND_ROWS ? BAND_TITLES[r - 1] : undefined}
+      >
+        {r}
+      </th>
+      {cols.slice(0, frozenCols).map(renderCell)}
+      {ctx.leftGap && <td className="gap" aria-hidden="true" />}
+      {cols.slice(frozenCols).map(renderCell)}
+      {ctx.rightGap && <td className="gap" aria-hidden="true" />}
+    </tr>
+  );
+});
+
+export default function Grid({ model, sheet, selection, onSelect, onEdit, viewport }: GridProps) {
+  const rev = useModelRevision(model);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLInputElement>(null);
+  const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const [measured, setMeasured] = useState({ width: 0, height: 0 });
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const dragging = useRef(false);
+  const reveal = useRef<'active' | 'end' | null>(null);
+
+  useLayoutEffect(() => {
+    if (viewport) return;
+    const el = scrollRef.current!;
+    const read = () =>
+      setMeasured((m) =>
+        m.width === el.clientWidth && m.height === el.clientHeight ? m : { width: el.clientWidth, height: el.clientHeight },
+      );
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewport]);
+  const vp = viewport ?? (measured.width > 0 && measured.height > 0 ? measured : FALLBACK_VIEWPORT);
+
+  useEffect(() => {
+    const up = () => {
+      dragging.current = false;
+    };
+    window.addEventListener('mouseup', up);
+    return () => window.removeEventListener('mouseup', up);
+  }, []);
+
+  useEffect(() => setEditing(null), [sheet]);
+
+  // ---- 크기·위치 ----
+  // rev: 모델 내용이 바뀌면 다시 센다.
+  const { totalRows, totalCols, contentCols, widths, lefts, frozenRows, frozenCols } = useMemo(() => {
+    void rev;
+    const frozen = model.frozen(sheet);
+    const contentCols = model.colCount(sheet);
+    const totalRows = Math.max(model.rowCount(sheet) + EXTRA_ROWS, frozen.rows, BAND_ROWS);
+    const totalCols = Math.max(contentCols + EXTRA_COLS, frozen.cols);
+    const columns = model.columns(sheet);
+    const widths = Array.from({ length: totalCols }, (_, i) => columns[i]?.width ?? DEFAULT_COL_W);
+    const lefts = [0];
+    for (const w of widths) lefts.push(lefts[lefts.length - 1] + w);
+    return { totalRows, totalCols, contentCols, widths, lefts, frozenRows: frozen.rows, frozenCols: frozen.cols };
+  }, [model, sheet, rev]);
+
+  const rowStart = Math.max(frozenRows + 1, frozenRows + 1 + Math.floor(scroll.top / ROW_H) - OVERSCAN_ROWS);
+  const rowEnd = Math.min(totalRows, Math.ceil((scroll.top + vp.height - HEAD_H) / ROW_H) + OVERSCAN_ROWS);
+
+  let colStart = frozenCols + 1;
+  const viewL = scroll.left + lefts[frozenCols];
+  const viewR = scroll.left + vp.width - ROW_HEAD_W;
+  while (colStart < totalCols && lefts[colStart] <= viewL) colStart++;
+  let colEnd = colStart;
+  while (colEnd < totalCols && lefts[colEnd] < viewR) colEnd++;
+  colStart = Math.max(frozenCols + 1, colStart - OVERSCAN_COLS);
+  colEnd = Math.min(totalCols, colEnd + OVERSCAN_COLS);
+
+  const leftGap = colStart <= colEnd ? lefts[colStart - 1] - lefts[frozenCols] : 0;
+  const rightGap = colStart <= colEnd ? lefts[totalCols] - lefts[colEnd] : 0;
+  // 행 컴포넌트가 다시 그릴지 얕게 비교하므로, 보이는 열·모델 내용이 같으면 같은 객체를 쓴다.
+  const ctx = useMemo<RowContext>(() => {
+    void rev;
+    const cols: number[] = [];
+    for (let c = 1; c <= frozenCols; c++) cols.push(c);
+    for (let c = colStart; c <= colEnd; c++) cols.push(c);
+    const flagged = new Map<number, boolean>();
+    for (const c of cols) flagged.set(c, isFlagged(model.value(sheet, 1, c)));
+    return { model, sheet, cols, flagged, frozenRows, frozenCols, contentCols, lefts, leftGap: leftGap > 0, rightGap: rightGap > 0 };
+  }, [model, sheet, rev, colStart, colEnd, frozenRows, frozenCols, contentCols, lefts, leftGap, rightGap]);
+  const { cols, flagged } = ctx;
+
+  const rows: number[] = [];
+  for (let r = 1; r <= frozenRows; r++) rows.push(r);
+  for (let r = rowStart; r <= rowEnd; r++) rows.push(r);
+  const topGap = (rowStart - frozenRows - 1) * ROW_H;
+  const bottomGap = Math.max(0, totalRows - rowEnd) * ROW_H;
+  const colSpan = 1 + cols.length + (leftGap > 0 ? 1 : 0) + (rightGap > 0 ? 1 : 0);
+
+  const rMin = Math.min(selection.row, selection.row2);
+  const rMax = Math.max(selection.row, selection.row2);
+  const cMin = Math.min(selection.col, selection.col2);
+  const cMax = Math.max(selection.col, selection.col2);
+
+  // 키보드로 옮긴 셀이 보이게 스크롤한다.
+  useLayoutEffect(() => {
+    const which = reveal.current;
+    reveal.current = null;
+    const el = scrollRef.current;
+    if (!which || !el) return;
+    const r = which === 'active' ? selection.row : selection.row2;
+    const c = which === 'active' ? selection.col : selection.col2;
+    let top = el.scrollTop;
+    let left = el.scrollLeft;
+    if (r > frozenRows) {
+      const y = (r - 1) * ROW_H;
+      const minY = top + frozenRows * ROW_H;
+      const maxY = top + vp.height - HEAD_H - ROW_H;
+      if (y < minY) top = y - frozenRows * ROW_H;
+      else if (y > maxY) top = y - (vp.height - HEAD_H - ROW_H);
+    }
+    if (c > frozenCols && c <= totalCols) {
+      const x = lefts[c - 1];
+      const minX = left + lefts[frozenCols];
+      const maxX = left + vp.width - ROW_HEAD_W - widths[c - 1];
+      if (x < minX) left = x - lefts[frozenCols];
+      else if (x > maxX) left = x - (vp.width - ROW_HEAD_W - widths[c - 1]);
+    }
+    top = Math.max(0, top);
+    left = Math.max(0, left);
+    if (top !== el.scrollTop || left !== el.scrollLeft) {
+      el.scrollTop = top;
+      el.scrollLeft = left;
+      setScroll({ top, left });
+    }
+  });
+
+  // ---- 동작 ----
+  const focusEditor = () => editorRef.current?.focus({ preventScroll: true });
+
+  const select = (sel: Selection, show: 'active' | 'end' | null) => {
+    reveal.current = show;
+    onSelect(sel);
+  };
+
+  const move = (dr: number, dc: number) => {
+    const row = clamp(selection.row + dr, 1, totalRows);
+    const col = clamp(selection.col + dc, 1, totalCols);
+    select({ row, col, row2: row, col2: col }, 'active');
+  };
+
+  const extend = (dr: number, dc: number) => {
+    const row2 = clamp(selection.row2 + dr, 1, totalRows);
+    const col2 = clamp(selection.col2 + dc, 1, totalCols);
+    select({ ...selection, row2, col2 }, 'end');
+  };
+
+  const startEdit = (mode: Editing['mode'], draft?: string) => {
+    const { row, col } = selection;
+    const original = displayText(model.input(sheet, row, col));
+    setEditing({ sheet, row, col, mode, original, draft: draft ?? original });
+  };
+
+  const commit = () => {
+    if (!editing) return;
+    const { sheet: s, row, col, draft } = editing;
+    setEditing(null);
+    if (commitText(model, s, row, col, draft)) onEdit?.({ row, col, row2: row, col2: col });
+  };
+
+  const clearRange = () => {
+    let any = false;
+    for (let r = rMin; r <= rMax && !any; r++) for (let c = cMin; c <= cMax && !any; c++) any = model.input(sheet, r, c) !== null;
+    if (!any) return;
+    model.setCells(
+      sheet,
+      rMin,
+      cMin,
+      Array.from({ length: rMax - rMin + 1 }, () => Array<KgtmCell>(cMax - cMin + 1).fill(null)),
+    );
+    onEdit?.({ row: rMin, col: cMin, row2: rMax, col2: cMax });
+  };
+
+  const ARROWS: Record<string, [number, number]> = {
+    ArrowUp: [-1, 0],
+    ArrowDown: [1, 0],
+    ArrowLeft: [0, -1],
+    ArrowRight: [0, 1],
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    const arrow = ARROWS[e.key];
+    if (editing) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit();
+        move(e.shiftKey ? -1 : 1, 0);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        commit();
+        move(0, e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setEditing(null);
+      } else if (arrow && editing.mode === 'enter') {
+        e.preventDefault();
+        commit();
+        move(arrow[0], arrow[1]);
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        model.undo();
+      } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        model.redo();
+      }
+      return;
+    }
+    if (arrow) {
+      e.preventDefault();
+      if (e.shiftKey) extend(arrow[0], arrow[1]);
+      else move(arrow[0], arrow[1]);
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      move(0, e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      move(e.shiftKey ? -1 : 1, 0);
+    } else if (e.key === 'F2') {
+      e.preventDefault();
+      startEdit('edit');
+    } else if (e.key === 'Delete') {
+      e.preventDefault();
+      clearRange();
+    } else if (e.key === 'Backspace') {
+      e.preventDefault();
+      startEdit('enter', '');
+    }
+  };
+
+  const cellAt = (e: MouseEvent): { row: number; col: number } | null => {
+    const td = (e.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+    if (!td) return null;
+    return { row: Number(td.dataset.row), col: Number(td.dataset.col) };
+  };
+
+  const onMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    const at = cellAt(e);
+    if (!at) return;
+    e.preventDefault();
+    commit();
+    if (e.shiftKey) select({ ...selection, row2: at.row, col2: at.col }, null);
+    else select({ row: at.row, col: at.col, row2: at.row, col2: at.col }, null);
+    dragging.current = true;
+    focusEditor();
+  };
+
+  const onMouseOver = (e: MouseEvent) => {
+    if (!dragging.current) return;
+    const at = cellAt(e);
+    if (at && (at.row !== selection.row2 || at.col !== selection.col2)) {
+      select({ ...selection, row2: at.row, col2: at.col }, null);
+    }
+  };
+
+  const onDoubleClick = (e: MouseEvent) => {
+    if (cellAt(e)) startEdit('edit');
+  };
+
+  // ---- 그리기 ----
+  const stickyLeft = (c: number) => ROW_HEAD_W + lefts[c - 1];
+  const renderRow = (r: number) => {
+    const inRange = r >= rMin && r <= rMax;
+    return (
+      <GridRow
+        key={r}
+        r={r}
+        ctx={ctx}
+        selFrom={inRange ? cMin : 0}
+        selTo={inRange ? cMax : -1}
+        activeCol={r === selection.row ? selection.col : 0}
+      />
+    );
+  };
+
+  const colHead = (c: number) => {
+    const cls = ['ch'];
+    if (flagged.get(c)) cls.push('out');
+    if (c <= frozenCols) cls.push('fc');
+    if (c >= cMin && c <= cMax) cls.push('on');
+    return (
+      <th key={c} scope="col" className={cls.join(' ')} style={c <= frozenCols ? { left: stickyLeft(c) } : undefined}>
+        {colLetter(c)}
+      </th>
+    );
+  };
+
+  // 편집 칸은 활성 셀 위에 둔다(편집하지 않을 때는 보이지 않지만 포커스를 받아 글자 입력·IME를 받는다).
+  const er = clamp(selection.row, 1, totalRows);
+  const ec = clamp(selection.col, 1, totalCols);
+  const editorFrozen = er <= frozenRows || ec <= frozenCols;
+  const editorStyle: CSSProperties = {
+    top: HEAD_H + (er - 1) * ROW_H + (er <= frozenRows ? scroll.top : 0),
+    left: ROW_HEAD_W + lefts[ec - 1] + (ec <= frozenCols ? scroll.left : 0),
+    width: widths[ec - 1],
+    height: ROW_H,
+    zIndex: editorFrozen ? 3 : 0,
+  };
+
+  const tableWidth = ROW_HEAD_W + lefts[totalCols];
+
+  return (
+    <div
+      className="grid"
+      data-testid="grid-scroll"
+      ref={scrollRef}
+      onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
+    >
+      <div className="grid-canvas" style={{ width: tableWidth }}>
+        <table className="g" style={{ width: tableWidth }} aria-rowcount={totalRows} aria-colcount={totalCols}>
+          <colgroup>
+            <col style={{ width: ROW_HEAD_W }} />
+            {cols.slice(0, frozenCols).map((c) => (
+              <col key={c} style={{ width: widths[c - 1] }} />
+            ))}
+            {leftGap > 0 && <col style={{ width: leftGap }} />}
+            {cols.slice(frozenCols).map((c) => (
+              <col key={c} style={{ width: widths[c - 1] }} />
+            ))}
+            {rightGap > 0 && <col style={{ width: rightGap }} />}
+          </colgroup>
+          <thead>
+            <tr>
+              <th className="corner" aria-hidden="true" />
+              {cols.slice(0, frozenCols).map(colHead)}
+              {leftGap > 0 && <th className="gap" aria-hidden="true" />}
+              {cols.slice(frozenCols).map(colHead)}
+              {rightGap > 0 && <th className="gap" aria-hidden="true" />}
+            </tr>
+          </thead>
+          <tbody onMouseDown={onMouseDown} onMouseOver={onMouseOver} onDoubleClick={onDoubleClick}>
+            {rows.slice(0, frozenRows).map(renderRow)}
+            {topGap > 0 && (
+              <tr className="gap-row" style={{ height: topGap }} aria-hidden="true">
+                <td colSpan={colSpan} />
+              </tr>
+            )}
+            {rows.slice(frozenRows).map(renderRow)}
+            {bottomGap > 0 && (
+              <tr className="gap-row" style={{ height: bottomGap }} aria-hidden="true">
+                <td colSpan={colSpan} />
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <input
+          ref={editorRef}
+          className={editing ? 'grid-editor on' : 'grid-editor'}
+          style={editorStyle}
+          aria-label={`${colLetter(ec)}${er} 셀 편집`}
+          autoComplete="off"
+          spellCheck={false}
+          value={editing ? editing.draft : ''}
+          onChange={(e) => {
+            const draft = e.target.value;
+            if (editing) setEditing({ ...editing, draft });
+            else
+              setEditing({
+                sheet,
+                row: selection.row,
+                col: selection.col,
+                mode: 'enter',
+                original: displayText(model.input(sheet, selection.row, selection.col)),
+                draft,
+              });
+          }}
+          onKeyDown={onKeyDown}
+          onBlur={commit}
+        />
+      </div>
+    </div>
+  );
+}

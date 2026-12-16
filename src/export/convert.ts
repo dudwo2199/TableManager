@@ -22,7 +22,8 @@ export function colLetter(col: number): string {
 // Python float(str(v).strip()) 가 받아들이는 십진 표기.
 const FLOAT_RE = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
-function isFlagged(v: RawCell): boolean {
+// 1행 출력 표시(값이 1). 그리드 머리 칸 표시에도 쓴다.
+export function isFlagged(v: RawCell): boolean {
   if (typeof v === 'number') return v === 1;
   if (typeof v === 'string') {
     const t = v.trim();

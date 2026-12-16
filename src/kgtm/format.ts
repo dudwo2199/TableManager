@@ -152,3 +152,15 @@ export function cellFromInput(text: string): KgtmCell {
   }
   return text;
 }
+
+/**
+ * 편집한 글자로 셀을 새로 만든다. 날짜·기간 서식 셀(`{v, fmt}`)에 숫자나 수식을 넣으면 서식을 유지하고,
+ * 빈 값·글자·참거짓이면 일반 셀이 된다.
+ */
+export function editedCell(prev: KgtmCell, text: string): KgtmCell {
+  const next = cellFromInput(text);
+  if (prev !== null && typeof prev === 'object' && (typeof next === 'number' || isFormula(next))) {
+    return { v: next, fmt: prev.fmt };
+  }
+  return next;
+}

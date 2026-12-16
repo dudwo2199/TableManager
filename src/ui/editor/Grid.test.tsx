@@ -1,0 +1,298 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { TableModel } from '../../editor/model';
+import type { KgtmCell, KgtmDoc } from '../../kgtm/types';
+import FormulaBar from './FormulaBar';
+import Grid, { type Selection } from './Grid';
+
+afterEach(cleanup);
+
+const VIEWPORT = { width: 800, height: 300 };
+
+function docOf(rows: KgtmCell[][], frozen = { rows: 4, cols: 0 }): KgtmDoc {
+  return { format: 'tablemanager-table', version: 1, sheets: [{ name: 'S', columns: [], frozen, rows }] };
+}
+
+/** 1행 출력 표시, 3행 설명, 4행 필드명, 5행부터 데이터. */
+function tableRows(data: KgtmCell[][]): KgtmCell[][] {
+  return [[1, 1, 0], [], ['번호', '값', '메모'], ['id', 'value', 'memo'], ...data];
+}
+
+function Editor({ model, start }: { model: TableModel; start?: Selection }) {
+  const sheet = model.sheets[0].id;
+  const [sel, setSel] = useState<Selection>(start ?? { row: 1, col: 1, row2: 1, col2: 1 });
+  return (
+    <>
+      <FormulaBar model={model} sheet={sheet} selection={sel} />
+      <Grid model={model} sheet={sheet} selection={sel} onSelect={setSel} viewport={VIEWPORT} />
+    </>
+  );
+}
+
+function setup(rows: KgtmCell[][], opts: { frozen?: { rows: number; cols: number }; start?: Selection } = {}) {
+  const model = TableModel.open(docOf(rows, opts.frozen));
+  const utils = render(<Editor model={model} start={opts.start} />);
+  return { model, sheet: model.sheets[0].id, user: userEvent.setup(), ...utils };
+}
+
+const cell = (addr: string) => document.querySelector<HTMLTableCellElement>(`td[data-addr="${addr}"]`);
+const rowNumbers = () =>
+  [...document.querySelectorAll('tbody th[scope="row"]')].map((th) => Number(th.textContent));
+const fx = () => screen.getByLabelText('수식') as HTMLInputElement;
+const address = () => (screen.getByLabelText('셀 주소') as HTMLInputElement).value;
+
+function scrollGrid(top: number, left = 0) {
+  const el = screen.getByTestId('grid-scroll');
+  Object.defineProperty(el, 'scrollTop', { value: top, configurable: true, writable: true });
+  Object.defineProperty(el, 'scrollLeft', { value: left, configurable: true, writable: true });
+  fireEvent.scroll(el);
+}
+
+describe('Grid 가상 스크롤', () => {
+  const big = tableRows(Array.from({ length: 5000 }, (_, i) => [i, `=A${i + 5}*2`, `메모${i}`]));
+
+  it('5000행 문서를 그려도 td 수가 200 미만이다', () => {
+    setup(big);
+    expect(document.querySelectorAll('td').length).toBeLessThan(200);
+    expect(cell('A1')).not.toBeNull();
+    expect(cell('A5000')).toBeNull();
+  });
+
+  it('맨 위에서는 1행부터 보이는 행 + 5행까지만 그린다', () => {
+    setup(big);
+    // 머리 26px, 행 30px, 보이는 높이 300px → 1~10행이 보이고 5행 여유로 15행까지.
+    expect(rowNumbers()).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+  });
+
+  it('스크롤하면 고정한 1~4행과 보이는 행(위아래 5행 여유)만 그린다', () => {
+    setup(big);
+    scrollGrid(30 * 1000);
+    // 고정 영역 아래 첫 행은 4 + 1 + 1000 = 1005행. 끝은 ceil((1000*30 + 274) / 30) = 1010행.
+    const rows = rowNumbers();
+    expect(rows.slice(0, 4)).toEqual([1, 2, 3, 4]);
+    expect(rows.slice(4)).toEqual(Array.from({ length: 1015 - 1000 + 1 }, (_, i) => 1000 + i));
+    expect(cell('B1005')?.textContent).toBe(String(1000 * 2));
+  });
+
+  it('내용 범위 + 50행, + 5열까지 빈 칸을 보여 준다', () => {
+    setup(tableRows([[1, 2, 3]]));
+    // 내용은 5행 × 3열 → 55행, 8열(H)까지.
+    scrollGrid(26 + 55 * 30 - 300); // 끝까지 스크롤
+    expect(Math.max(...rowNumbers())).toBe(55);
+    expect(cell('H55')).not.toBeNull();
+    expect(cell('I55')).toBeNull();
+    expect([...document.querySelectorAll('thead th')].map((th) => th.textContent).filter(Boolean).pop()).toBe('H');
+  });
+
+  it('열도 보이는 만큼만 그린다', () => {
+    const wide = [Array.from({ length: 200 }, (_, i) => i)];
+    setup(wide);
+    // 열 너비 100px, 보이는 폭 800 - 행 번호 52 → 8열 + 여유 2열.
+    expect(cell('J1')).not.toBeNull();
+    expect(cell('M1')).toBeNull();
+    scrollGrid(0, 100 * 100);
+    expect(cell('A1')).toBeNull();
+    expect(cell('CW1')).not.toBeNull(); // 101열
+  });
+
+  it('frozen.cols만큼 왼쪽 열은 스크롤해도 그린다', () => {
+    const wide = [Array.from({ length: 200 }, (_, i) => i)];
+    setup(wide, { frozen: { rows: 4, cols: 2 } });
+    scrollGrid(0, 100 * 100);
+    expect(cell('A1')).not.toBeNull();
+    expect(cell('B1')).not.toBeNull();
+    expect(cell('C1')).toBeNull();
+    expect(cell('A1')!.className).toContain('fc');
+    expect(cell('A1')!.style.left).toBe('52px');
+    expect(cell('B1')!.style.left).toBe('152px');
+  });
+});
+
+describe('Grid 화면', () => {
+  it('1행 값이 1인 열은 ● 출력, 아니면 ○ 안 함이고 흐리게', () => {
+    setup(tableRows([[1, 2, 3]]));
+    expect(cell('A1')!.textContent).toBe('● 출력');
+    expect(cell('A1')!.className).toContain('lit');
+    expect(cell('C1')!.textContent).toBe('○ 안 함');
+    expect(cell('C5')!.className).toContain('dim');
+    expect(cell('A5')!.className).not.toContain('dim');
+    expect(screen.getByRole('columnheader', { name: 'A' }).className).toContain('out');
+    expect(screen.getByRole('columnheader', { name: 'C' }).className).not.toContain('out');
+  });
+
+  it('4행 아래 굵은 선(band4), 1~4행은 머리 띠', () => {
+    setup(tableRows([[1, 2, 3]]));
+    const tr = (r: number) => cell(`A${r}`)!.parentElement!;
+    expect(tr(1).className).toContain('band');
+    expect(tr(4).className).toContain('band4');
+    expect(tr(5).className).not.toContain('band');
+  });
+
+  it('수식 오류 셀은 aria-invalid="true"', () => {
+    setup(tableRows([[1, '=1/0', '=A5+1']]));
+    expect(cell('B5')!.getAttribute('aria-invalid')).toBe('true');
+    expect(cell('B5')!.textContent).toBe('#DIV/0!');
+    expect(cell('C5')!.getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('숫자는 오른쪽 정렬, 날짜는 formatTemporal로', () => {
+    setup(tableRows([[1, { v: 45000.5, fmt: 'datetime' }, 'abc']]));
+    expect(cell('A5')!.className).toContain('num');
+    expect(cell('C5')!.className).not.toContain('num');
+    expect(cell('B5')!.textContent).toBe('2023-03-15T12:00:00');
+  });
+});
+
+describe('Grid 편집', () => {
+  it('B5를 고르고 =A5+1 입력 후 Enter → 셀에 계산값, 수식줄에 =A5+1', async () => {
+    const { user, model, sheet } = setup(tableRows([[10]]));
+    await user.click(cell('B5')!);
+    expect(address()).toBe('B5');
+    await user.keyboard('=A5+1{Enter}');
+    expect(cell('B5')!.textContent).toBe('11');
+    expect(model.input(sheet, 5, 2)).toBe('=A5+1');
+    expect(address()).toBe('B6');
+    await user.click(cell('B5')!);
+    expect(fx().value).toBe('=A5+1');
+    expect(screen.getByText('결과 11')).toBeTruthy();
+  });
+
+  it('Esc 하면 값이 그대로', async () => {
+    const { user, model, sheet } = setup(tableRows([[10]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('999{Escape}');
+    expect(cell('A5')!.textContent).toBe('10');
+    expect(model.input(sheet, 5, 1)).toBe(10);
+    expect(model.canUndo).toBe(false);
+  });
+
+  it('F2와 더블클릭은 원래 값으로 편집을 시작한다', async () => {
+    const { user, model, sheet } = setup(tableRows([['ab']]));
+    await user.click(cell('A5')!);
+    await user.keyboard('{F2}c{Enter}');
+    expect(model.input(sheet, 5, 1)).toBe('abc');
+    await user.dblClick(cell('A5')!);
+    await user.keyboard('d{Enter}');
+    expect(model.input(sheet, 5, 1)).toBe('abcd');
+  });
+
+  it('고치지 않고 확정하면 되돌리기가 생기지 않는다', async () => {
+    const { user, model } = setup(tableRows([['ab']]));
+    await user.click(cell('A5')!);
+    await user.keyboard('{F2}{Enter}');
+    expect(model.canUndo).toBe(false);
+  });
+
+  it('Tab은 확정하고 오른쪽으로', async () => {
+    const { user, model, sheet } = setup(tableRows([[1]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('7{Tab}');
+    expect(model.input(sheet, 5, 1)).toBe(7);
+    expect(address()).toBe('B5');
+  });
+
+  it('화살표·Tab·Enter 이동, Shift+화살표 범위', async () => {
+    const { user } = setup(tableRows([[1, 2, 3]]));
+    await user.click(cell('B6')!);
+    await user.keyboard('{ArrowRight}');
+    expect(address()).toBe('C6');
+    await user.keyboard('{ArrowUp}{ArrowLeft}{ArrowLeft}');
+    expect(address()).toBe('A5');
+    await user.keyboard('{Tab}{Enter}');
+    expect(address()).toBe('B6');
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    expect(address()).toBe('B5');
+    await user.keyboard('{ArrowLeft}{ArrowLeft}{ArrowUp}');
+    expect(address()).toBe('A4'); // 맨 왼쪽에서 더 못 간다
+    await user.keyboard('{Shift>}{ArrowDown}{ArrowRight}{/Shift}');
+    expect(address()).toBe('A4');
+    for (const a of ['A4', 'B4', 'A5', 'B5']) expect(cell(a)!.getAttribute('aria-selected')).toBe('true');
+    expect(cell('C5')!.getAttribute('aria-selected')).toBeNull();
+  });
+
+  it('Delete는 고른 범위를 지운다(되돌리기 한 번)', async () => {
+    const { user, model, sheet } = setup(tableRows([[1, 2, 3]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}{Delete}');
+    expect(model.input(sheet, 5, 1)).toBeNull();
+    expect(model.input(sheet, 5, 2)).toBeNull();
+    expect(model.input(sheet, 5, 3)).toBe(3);
+    await user.keyboard('{Control>}z{/Control}');
+    expect(model.input(sheet, 5, 1)).toBe(1);
+    expect(model.input(sheet, 5, 2)).toBe(2);
+    await user.keyboard('{Control>}y{/Control}');
+    expect(cell('A5')!.textContent).toBe('');
+  });
+
+  it('Shift+클릭으로 범위를 넓힌다', async () => {
+    const { user } = setup(tableRows([[1, 2, 3]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('{Shift>}');
+    await user.click(cell('C6')!);
+    await user.keyboard('{/Shift}');
+    expect(cell('C6')!.getAttribute('aria-selected')).toBe('true');
+    expect(address()).toBe('A5');
+  });
+
+  it('날짜 셀에 새 값을 넣으면 fmt를 유지한다(빈 값·글자는 일반 셀)', async () => {
+    const { user, model, sheet } = setup(tableRows([[{ v: 45000, fmt: 'datetime' }, { v: 1, fmt: 'duration' }, { v: 2, fmt: 'duration' }]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('45001{Tab}=0.5{Tab}abc{Enter}');
+    expect(model.input(sheet, 5, 1)).toEqual({ v: 45001, fmt: 'datetime' });
+    expect(model.input(sheet, 5, 2)).toEqual({ v: '=0.5', fmt: 'duration' });
+    expect(model.input(sheet, 5, 3)).toBe('abc');
+    expect(cell('A5')!.textContent).toBe('2023-03-16T00:00:00');
+  });
+
+  it('입력 모드에서 화살표는 확정하고 이동한다', async () => {
+    const { user, model, sheet } = setup(tableRows([[1]]));
+    await user.click(cell('A5')!);
+    await user.keyboard('5{ArrowDown}');
+    expect(model.input(sheet, 5, 1)).toBe(5);
+    expect(address()).toBe('A6');
+  });
+
+  it('onEdit는 그리드가 바꾼 범위로 불린다', async () => {
+    const model = TableModel.open(docOf(tableRows([[1, 2]])));
+    const sheet = model.sheets[0].id;
+    const onEdit = vi.fn();
+    function Wrap() {
+      const [sel, setSel] = useState<Selection>({ row: 5, col: 1, row2: 5, col2: 1 });
+      return <Grid model={model} sheet={sheet} selection={sel} onSelect={setSel} onEdit={onEdit} viewport={VIEWPORT} />;
+    }
+    render(<Wrap />);
+    const user = userEvent.setup();
+    await user.click(cell('A5')!);
+    await user.keyboard('3{Enter}');
+    expect(onEdit).toHaveBeenLastCalledWith({ row: 5, col: 1, row2: 5, col2: 1 });
+  });
+
+  it('모델이 바뀌면(되돌리기 등) 다시 그린다', () => {
+    const { model, sheet } = setup(tableRows([[1]]));
+    act(() => model.setCell(sheet, 5, 1, 42));
+    expect(cell('A5')!.textContent).toBe('42');
+  });
+});
+
+describe('FormulaBar', () => {
+  it('셀 주소, 원래 값, 결과를 보인다', () => {
+    setup(tableRows([[2, '=A5*3']]), { start: { row: 5, col: 2, row2: 5, col2: 2 } });
+    expect(address()).toBe('B5');
+    expect(fx().value).toBe('=A5*3');
+    expect(screen.getByText('결과 6')).toBeTruthy();
+  });
+
+  it('수식줄에서 고치고 Enter → 셀에 반영, Esc → 원래대로', async () => {
+    const { user, model, sheet } = setup(tableRows([[2, '=A5*3']]), { start: { row: 5, col: 2, row2: 5, col2: 2 } });
+    await user.clear(fx());
+    await user.type(fx(), '=A5*4{Enter}');
+    expect(model.input(sheet, 5, 2)).toBe('=A5*4');
+    expect(cell('B5')!.textContent).toBe('8');
+    await user.clear(fx());
+    await user.type(fx(), 'zzz{Escape}');
+    expect(fx().value).toBe('=A5*4');
+    expect(model.input(sheet, 5, 2)).toBe('=A5*4');
+  });
+});

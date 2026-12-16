@@ -3,6 +3,7 @@ import {
   KgtmFormatError,
   cellFromInput,
   displayText,
+  editedCell,
   isFormula,
   parseKgtm,
   serializeKgtm,
@@ -165,5 +166,17 @@ describe('셀 표기', () => {
     expect(cellFromInput('')).toBeNull();
     expect(cellFromInput('abc')).toBe('abc');
     expect(cellFromInput(' ')).toBe(' ');
+  });
+
+  it('editedCell: 날짜·기간 셀에 숫자·수식을 넣으면 fmt를 유지한다', () => {
+    const date = { v: 45000, fmt: 'datetime' } as const;
+    expect(editedCell(date, '45001')).toEqual({ v: 45001, fmt: 'datetime' });
+    expect(editedCell(date, '=A1+1')).toEqual({ v: '=A1+1', fmt: 'datetime' });
+    expect(editedCell({ v: 1, fmt: 'duration' }, '2')).toEqual({ v: 2, fmt: 'duration' });
+    expect(editedCell(date, '')).toBeNull();
+    expect(editedCell(date, 'abc')).toBe('abc');
+    expect(editedCell(date, 'TRUE')).toBe(true);
+    expect(editedCell(5, '6')).toBe(6);
+    expect(editedCell(null, '=1')).toBe('=1');
   });
 });
