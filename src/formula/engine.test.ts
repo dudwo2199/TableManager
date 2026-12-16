@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { KgtmCell, KgtmDoc } from '../kgtm/types';
-import { computeDoc, unsupportedFunctions } from './engine';
+import { computeDoc, engineFormula, unsupportedFunctions } from './engine';
 
 function doc(...sheets: [string, KgtmCell[][]][]): KgtmDoc {
   return {
@@ -87,6 +87,36 @@ describe('computeDoc', () => {
     expect(s.name).toBe('s');
     expect(s.rowCount).toBe(2);
     expect(s.colCount).toBe(2);
+  });
+});
+
+describe('따옴표 없는 한글 시트 참조(R7)', () => {
+  const data: [string, KgtmCell[][]] = ['한글', [[8, 'a'], [9, 'b']]];
+  const sp: [string, KgtmCell[][]] = ['my sheet', [[5]]];
+
+  it('=한글!A1', () => {
+    expect(computeDoc(doc(['t', [['=한글!A1']]], data))[0].cell(1, 1)).toBe(8);
+  });
+
+  it('한글 시트 범위와 TRUE/FALSE 함께', () => {
+    const d = doc(['t', [['=VLOOKUP(9,한글!A1:B2,2,FALSE)', '=SUM(한글!A1:A2)']]], data);
+    expect(computeDoc(d)[0].cell(1, 1)).toBe('b');
+    expect(computeDoc(d)[0].cell(1, 2)).toBe(17);
+  });
+
+  it('이미 따옴표 친 공백 시트 이름은 그대로', () => {
+    expect(computeDoc(doc(['t', [["='my sheet'!A1+'한글'!A2"]]], sp, data))[0].cell(1, 1)).toBe(14);
+  });
+
+  it('문자열 리터럴 안의 한글!A1은 글자 그대로', () => {
+    expect(computeDoc(doc(['t', [['="한글!A1"']]], data))[0].cell(1, 1)).toBe('한글!A1');
+  });
+
+  it('engineFormula 변환 결과', () => {
+    expect(engineFormula('=한글!A1')).toBe("='한글'!A1");
+    expect(engineFormula('=VLOOKUP(1,한글!A1:B3,2,FALSE)')).toBe("=VLOOKUP(1,'한글'!A1:B3,2,FALSE())");
+    expect(engineFormula("='my sheet'!A1")).toBe("='my sheet'!A1");
+    expect(engineFormula('="한글!A1"')).toBe('="한글!A1"');
   });
 });
 

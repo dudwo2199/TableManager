@@ -5,14 +5,20 @@ import { displayText, isFormula } from '../kgtm/format';
 import type { KgtmCell, KgtmDoc } from '../kgtm/types';
 
 /**
- * 엑셀식 수식을 HyperFormula 입력으로 바꾼다. HyperFormula는 맨 TRUE/FALSE를 이름으로 읽어
- * #NAME?이 되므로, 따옴표 문자열 밖의 TRUE/FALSE를 TRUE()/FALSE()로 바꾼다.
+ * 엑셀식 수식을 HyperFormula 입력으로 바꾼다(엔진 입력 전용, .kgtm 원문은 그대로 둔다).
+ * - 맨 TRUE/FALSE는 HyperFormula가 이름으로 읽어 #NAME?이 되므로 TRUE()/FALSE()로 바꾼다.
+ * - 따옴표 없는 한글 등 비ASCII 시트 참조(`한글!A1`)는 파싱 오류가 되므로 `'한글'!A1`로 감싼다.
+ * 따옴표 문자열("...")과 이미 따옴표 친 시트 이름('...')은 건드리지 않는다.
  */
 export function engineFormula(formula: string): string {
   return formula
-    .split(/("(?:[^"]|"")*")/)
+    .split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/)
     .map((part, i) =>
-      i % 2 === 1 ? part : part.replace(/(?<![A-Za-z0-9_.!'$])(TRUE|FALSE)(?![A-Za-z0-9_.(!'])/gi, '$1()'),
+      i % 2 === 1
+        ? part
+        : part
+            .replace(/(?<![A-Za-z0-9_.!'$])(TRUE|FALSE)(?![A-Za-z0-9_.(!'])/gi, '$1()')
+            .replace(/(?<![\p{L}\p{N}_.$])([\p{L}\p{N}_.]*[^\x00-\x7F][\p{L}\p{N}_.]*)!/gu, "'$1'!"),
     )
     .join('');
 }
