@@ -25,7 +25,7 @@ export function engineFormula(formula: string): string {
 
 // 엔진에 넘기는 셀 내용. 수식이 아닌 문자열은 앞에 '를 붙여 글자 그대로 둔다
 // (HyperFormula가 앞의 ' 하나를 떼므로 "123"·"TRUE"·"=abc"가 숫자·참거짓·수식이 되지 않는다).
-function engineContent(cell: KgtmCell): RawCellContent {
+export function engineContent(cell: KgtmCell): RawCellContent {
   if (cell === null) return null;
   if (typeof cell === 'string') return isFormula(cell) ? engineFormula(cell) : `'${displayText(cell)}`;
   if (typeof cell === 'object') return typeof cell.v === 'string' ? engineFormula(cell.v) : cell.v;
