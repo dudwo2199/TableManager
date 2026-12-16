@@ -55,6 +55,9 @@ type Entry =
 
 type OpenEntry = Extract<Entry, { kind: 'open' }>;
 
+/** 파일 연결로 들어온 파일이 열린 작업 폴더 안에 없을 때의 안내. */
+export const OUTSIDE_FOLDER_NOTICE = '작업 폴더 밖의 파일이에요. 작업 폴더를 먼저 열어 주세요.';
+
 const START: Selection = { row: 1, col: 1, row2: 1, col2: 1 };
 const SAVE_FAILED_EXPORT = '저장 실패로 내보내지 않음';
 
@@ -348,7 +351,7 @@ export default function Shell({
       }
       if (!alive.current) return;
       if (name === null) {
-        setAlert('작업 폴더 밖의 파일이에요. 작업 폴더를 먼저 열어 주세요.');
+        setAlert(OUTSIDE_FOLDER_NOTICE);
         return;
       }
       const lower = name.toLowerCase();

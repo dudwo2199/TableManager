@@ -131,7 +131,7 @@ export async function launchedTableName(p: ProjectFolder, file: FileSystemFileHa
   const path = await p.root.resolve(file);
   if (path === null) return null;
   const dir = p.settings.dataDir.split('/').filter((s) => s !== '');
-  if (path.length !== dir.length + 1 || dir.some((seg, i) => path[i] !== seg)) return null;
+  if (path.length !== dir.length + 1 || dir.some((seg, i) => path[i].toLowerCase() !== seg.toLowerCase())) return null;
   const leaf = path[path.length - 1];
   return leaf.toLowerCase().endsWith('.kgtm') && leaf.length > 5 ? leaf.slice(0, -5) : null;
 }

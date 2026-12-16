@@ -284,6 +284,8 @@ describe('launchedTableName', () => {
   it('데이터 폴더 바로 아래 .kgtm이면 이름을 돌려준다', async () => {
     expect(await launchedTableName(fake(['Data', 'PL_X.kgtm']), file)).toBe('PL_X');
     expect(await launchedTableName(fake(['a', 'b', 'T.KGTM'], 'a/b'), file)).toBe('T');
+    // Windows 폴더 이름은 대소문자를 가리지 않는다.
+    expect(await launchedTableName(fake(['Data', 'T.kgtm'], 'data'), file)).toBe('T');
   });
 
   it('작업 폴더 밖, 다른 폴더, 하위 폴더, 다른 확장자는 null', async () => {

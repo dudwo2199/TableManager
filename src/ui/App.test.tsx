@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -459,6 +460,40 @@ describe('App (.kgtm 파일 연결)', () => {
     await screen.findByRole('button', { name: '작업 폴더 고르기' });
     act(() => consumer!({ files: [FILE] }));
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', '작업 폴더 밖의 파일이에요. 작업 폴더를 먼저 열어 주세요.');
+  });
+
+  it('고르기 화면에서 들어온 파일은 폴더를 고른 뒤 열린다', async () => {
+    let consumer: ((p: { files: readonly FileSystemHandle[] }) => void) | null = null;
+    const deps = makeDeps();
+    deps.launchQueue = { setConsumer: (c) => (consumer = c) };
+    deps.launchedTableName = vi.fn(async () => 'PL_STAGE');
+    deps.readTable.mockImplementation(async () => doc(200));
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    const pick = await screen.findByRole('button', { name: '작업 폴더 고르기' });
+    act(() => consumer!({ files: [FILE] }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    await user.click(pick);
+    await waitFor(() => expect(cellA5()?.textContent).toBe('200'));
+    expect(deps.readTable).toHaveBeenCalledTimes(1);
+  });
+
+  it('파일 연결 소비자는 StrictMode와 다시 그리기에도 한 번만 등록한다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE } });
+    const setConsumer = vi.fn();
+    deps.launchQueue = { setConsumer };
+    const { rerender } = render(
+      <StrictMode>
+        <App deps={deps} />
+      </StrictMode>,
+    );
+    await tableButton('PL_STAGE');
+    rerender(
+      <StrictMode>
+        <App deps={{ ...deps }} />
+      </StrictMode>,
+    );
+    expect(setConsumer).toHaveBeenCalledTimes(1);
   });
 
   it('목록에 없는 테이블 파일은 열지 않고 알린다', async () => {

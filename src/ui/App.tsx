@@ -21,7 +21,7 @@ import {
 import type { Progress } from '../export/runner';
 import type { AssetsState } from './ExportPanel';
 import ImportDialog, { defaultImportDeps } from './ImportDialog';
-import Shell, { type ShellDeps } from './Shell';
+import Shell, { OUTSIDE_FOLDER_NOTICE, type ShellDeps } from './Shell';
 
 /** 설치한 앱에서 파일을 더블클릭해 열 때 브라우저가 주는 큐(없는 브라우저도 있다). */
 export interface LaunchQueueLike {
@@ -87,8 +87,12 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
   const [launch, setLaunch] = useState<{ id: number; file: FileSystemFileHandle } | null>(null);
   const launchSeq = useRef(0);
 
+  // 소비자는 한 번만 등록한다(StrictMode 이중 실행·deps 변경에도).
+  const consumerSet = useRef(false);
   useEffect(() => {
-    deps.launchQueue?.setConsumer((params) => {
+    if (consumerSet.current || !deps.launchQueue) return;
+    consumerSet.current = true;
+    deps.launchQueue.setConsumer((params) => {
       const file = params.files.find(
         (h): h is FileSystemFileHandle => h.kind === 'file' && h.name.toLowerCase().endsWith('.kgtm'),
       );
@@ -234,7 +238,7 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
       <main className="app-main">
         {launch !== null && view.kind !== 'loading' && (
           <p className="error-text" role="alert">
-            작업 폴더 밖의 파일이에요. 작업 폴더를 먼저 열어 주세요.
+            {OUTSIDE_FOLDER_NOTICE}
           </p>
         )}
         {view.kind === 'loading' && <p className="note">불러오는 중…</p>}
