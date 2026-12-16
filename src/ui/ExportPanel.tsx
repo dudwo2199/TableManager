@@ -1,0 +1,182 @@
+import { useState } from 'react';
+import type { ExportResult, Progress } from '../export/runner';
+import type { Workspace } from '../platform/workspace';
+
+export interface AssetsState {
+  /** 저장된 에셋 폴더 핸들이 있고 쓸 수 있으면 true */
+  ready: boolean;
+  /** 저장된 핸들은 있지만 권한을 다시 받아야 하면 true */
+  needsPermission: boolean;
+}
+
+export interface RunOutcome {
+  results: ExportResult[];
+  copied: boolean;
+}
+
+interface Props {
+  workspace: Workspace;
+  assets: AssetsState;
+  onPickAssets(): void;
+  onRegrantAssets(): void;
+  onRun(names: string[], onProgress: (p: Progress) => void): Promise<RunOutcome>;
+}
+
+export default function ExportPanel({ workspace, assets, onPickAssets, onRegrantAssets, onRun }: Props) {
+  const tables = workspace.tables;
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(tables));
+  const [running, setRunning] = useState(false);
+  const [message, setMessage] = useState('');
+  const [results, setResults] = useState<ExportResult[]>([]);
+  const [copied, setCopied] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [doneCount, setDoneCount] = useState(0);
+
+  const allSelected = tables.length > 0 && tables.every((t) => selected.has(t));
+
+  function toggle(name: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected(allSelected ? new Set() : new Set(tables));
+  }
+
+  async function run() {
+    const names = tables.filter((t) => selected.has(t));
+    if (names.length === 0) {
+      setMessage('내보낼 테이블을 고르세요.');
+      return;
+    }
+    setMessage('');
+    setResults([]);
+    setTotal(names.length);
+    setDoneCount(0);
+    setRunning(true);
+    try {
+      const outcome = await onRun(names, (p) => {
+        if (p.type === 'done') {
+          setDoneCount(p.index + 1);
+          setResults((prev) => [...prev, p.result]);
+        }
+      });
+      setCopied(outcome.copied);
+      setResults(outcome.results);
+      setDoneCount(outcome.results.length);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  const okCount = results.filter((r) => r.ok).length;
+  const failCount = results.length - okCount;
+  const copyDir = workspace.copyDir;
+
+  return (
+    <div className="panel">
+      <div className="panel-body">
+        <div className="col-left">
+          <fieldset className="tables">
+            <legend>내보낼 테이블</legend>
+            <label className="check check-all">
+              <input type="checkbox" checked={allSelected} onChange={toggleAll} />
+              전체 선택
+            </label>
+            {tables.map((t) => (
+              <label key={t} className="check">
+                <input type="checkbox" checked={selected.has(t)} onChange={() => toggle(t)} />
+                {t}
+              </label>
+            ))}
+          </fieldset>
+
+          <div className="settings">
+            <div>
+              <p className="label">저장 위치</p>
+              <p className="path">GameData/Export</p>
+            </div>
+            <div>
+              <p className="label">Unity로 복사</p>
+              {copyDir === null ? (
+                <p className="note">exporter_settings.json에 복사 위치가 없어요. 복사는 건너뛰어요.</p>
+              ) : (
+                <>
+                  <p className="path wrap">{`Assets/${copyDir}`}</p>
+                  {assets.needsPermission ? (
+                    <button type="button" className="btn" onClick={onRegrantAssets}>
+                      Unity 에셋 폴더 권한 다시 허락
+                    </button>
+                  ) : !assets.ready ? (
+                    <button type="button" className="btn" onClick={onPickAssets}>
+                      Unity 에셋 폴더 고르기
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="col-right">
+          <div className="result-head">
+            <p className="label">결과</p>
+            {results.length > 0 && (
+              <p className="counts">
+                <span className="ok">성공 {okCount}</span>
+                <span className="sep"> / </span>
+                <span className="fail">실패 {failCount}</span>
+              </p>
+            )}
+          </div>
+          <div
+            className="progress"
+            role="progressbar"
+            aria-label="진행"
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={doneCount}
+          >
+            <div className="progress-fill" style={{ width: total === 0 ? '0%' : `${(doneCount / total) * 100}%` }} />
+          </div>
+          <div aria-live="polite" className="results">
+            {message !== '' && <p className="error-text">{message}</p>}
+            <ul className="result-list">
+              {results.map((r) => (
+                <li key={r.name} className={r.ok ? 'item' : 'item item-fail'}>
+                  <div className="item-head">
+                    <span className="item-name">{r.name}.json</span>
+                    <span className={r.ok ? 'ok' : 'fail'}>{r.ok ? '완료' : '실패'}</span>
+                  </div>
+                  {r.ok ? (
+                    <span className="item-sub">{successLine(r, copied)}</span>
+                  ) : (
+                    <span className="item-msg">{r.message}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <footer className="panel-foot">
+        <button type="button" className="btn-primary" disabled={running} onClick={() => void run()}>
+          내보내기
+        </button>
+      </footer>
+    </div>
+  );
+}
+
+function successLine(r: ExportResult, copied: boolean): string {
+  const base = `시트 ${r.sheets}개, ${r.rows}행.`;
+  if (r.warning !== '') return `${base} ${r.warning}`;
+  return copied ? `${base} Unity 폴더에도 복사했어요.` : base;
+}
