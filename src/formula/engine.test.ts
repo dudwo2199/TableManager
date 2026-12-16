@@ -60,6 +60,12 @@ describe('computeDoc', () => {
     expect(first([['s', rows]], 1, 2)).toEqual({ kind: 'duration', serial: 1 });
   });
 
+  it('fmt 수식 셀은 계산값에 fmt를 붙인다', () => {
+    const rows: KgtmCell[][] = [[45352, { v: '=A1+1', fmt: 'datetime' }, { v: '=A1/0', fmt: 'duration' }]];
+    expect(first([['s', rows]], 1, 2)).toEqual({ kind: 'datetime', serial: 45353 });
+    expect(first([['s', rows]], 1, 3)).toEqual({ kind: 'error', code: '#DIV/0!' });
+  });
+
   it('빈 문자열 결과와 빈 셀', () => {
     const rows: KgtmCell[][] = [['=""', null]];
     expect(first([['s', rows]], 1, 1)).toBe('');

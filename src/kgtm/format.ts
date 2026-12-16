@@ -22,8 +22,7 @@ function isCell(x: unknown): x is KgtmCell {
   if (t === 'number') return Number.isFinite(x);
   return (
     isObj(x) &&
-    typeof x.v === 'number' &&
-    Number.isFinite(x.v) &&
+    ((typeof x.v === 'number' && Number.isFinite(x.v)) || (typeof x.v === 'string' && x.v.startsWith('='))) &&
     (x.fmt === 'datetime' || x.fmt === 'duration')
   );
 }

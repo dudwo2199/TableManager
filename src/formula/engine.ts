@@ -28,7 +28,7 @@ export function engineFormula(formula: string): string {
 function engineContent(cell: KgtmCell): RawCellContent {
   if (cell === null) return null;
   if (typeof cell === 'string') return isFormula(cell) ? engineFormula(cell) : `'${displayText(cell)}`;
-  if (typeof cell === 'object') return cell.v;
+  if (typeof cell === 'object') return typeof cell.v === 'string' ? engineFormula(cell.v) : cell.v;
   return cell;
 }
 
@@ -45,7 +45,7 @@ export function createEngine(doc: KgtmDoc): HyperFormula {
  */
 export function toRawCell(value: CellValue, cell: KgtmCell): RawCell {
   if (value instanceof DetailedCellError) return { kind: 'error', code: value.value };
-  const formula = isFormula(cell);
+  const formula = isFormula(cell) || (cell !== null && typeof cell === 'object' && typeof cell.v === 'string');
   if (typeof value === 'number') {
     const n = formula ? Number(value.toPrecision(15)) : value;
     if (cell !== null && typeof cell === 'object') return { kind: cell.fmt, serial: n };

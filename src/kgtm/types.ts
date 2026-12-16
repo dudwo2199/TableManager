@@ -4,7 +4,8 @@ export type KgtmCell =
   | number
   | string
   | boolean
-  | { v: number; fmt: 'datetime' | 'duration' };
+  // 문자열 v는 `=`로 시작하는 수식(결과를 날짜·기간 서식으로 보여 줄 때).
+  | { v: number | string; fmt: 'datetime' | 'duration' };
 
 export interface KgtmColumn {
   width?: number;

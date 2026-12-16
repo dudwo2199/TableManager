@@ -83,7 +83,7 @@ describe('serializeKgtm', () => {
           rows: [
             [],
             [null, 1.5, '가나다', true, false],
-            [{ v: 45000.5, fmt: 'datetime' }, { v: 3, fmt: 'duration' }, "'=A1", "''x"],
+            [{ v: 45000.5, fmt: 'datetime' }, { v: 3, fmt: 'duration' }, "'=A1", "''x", { v: '=A1+1', fmt: 'datetime' }],
             [null, null],
           ],
         },
@@ -93,11 +93,19 @@ describe('serializeKgtm', () => {
     expect(serializeKgtm(parseKgtm(text))).toBe(text);
     expect(parseKgtm(text)).toEqual(doc);
     expect(text).toContain('{ "v": 45000.5, "fmt": "datetime" }');
+    expect(text).toContain('{ "v": "=A1+1", "fmt": "datetime" }');
     expect(text).toContain('[null, 1.5, "가나다", true, false]');
   });
 });
 
 describe('parseKgtm', () => {
+  it('fmt 셀의 문자열 v는 수식(=)만 받는다', () => {
+    const mk = (v: string) =>
+      `{"format":"tablemanager-table","version":1,"sheets":[{"name":"s","rows":[[{"v":${JSON.stringify(v)},"fmt":"datetime"}]]}]}`;
+    expect(parseKgtm(mk('=A1+1')).sheets[0].rows[0][0]).toEqual({ v: '=A1+1', fmt: 'datetime' });
+    expect(() => parseKgtm(mk('abc'))).toThrow(KgtmFormatError);
+  });
+
   it('columns / frozen이 없으면 기본값으로 채운다', () => {
     const doc = parseKgtm('{"format":"tablemanager-table","version":1,"sheets":[{"name":"def","rows":[]}]}');
     expect(doc.sheets[0]).toEqual({ name: 'def', columns: [], frozen: { rows: 4, cols: 0 }, rows: [] });

@@ -8,7 +8,7 @@ const LIST_START_ROW = 2;
 const LIST_COLUMN = 2;
 
 // SheetJS는 xlsx가 아닌 바이트도 텍스트로 읽어 버리므로 zip 서명(PK)을 먼저 확인한다.
-function open(data: ArrayBuffer): XLSX.WorkBook {
+function open(data: ArrayBuffer, forImport = false): XLSX.WorkBook {
   const head = new Uint8Array(data, 0, Math.min(2, data.byteLength));
   if (head.length < 2 || head[0] !== 0x50 || head[1] !== 0x4b) {
     throw new Error('not xlsx');
@@ -17,7 +17,8 @@ function open(data: ArrayBuffer): XLSX.WorkBook {
     type: 'array',
     cellDates: false,
     cellNF: true,
-    cellFormula: false,
+    cellFormula: forImport,
+    cellStyles: forImport, // 열 너비(!cols)는 이 옵션이 있어야 읽힌다
   });
 }
 
@@ -40,7 +41,7 @@ function mapCell(c: XLSX.CellObject | undefined): RawCell {
   }
 }
 
-function toSheetData(name: string, ws: XLSX.WorkSheet): SheetData {
+export function toSheetData(name: string, ws: XLSX.WorkSheet): SheetData {
   const ref = ws['!ref'];
   const range = ref ? XLSX.utils.decode_range(ref) : null;
   return {
@@ -53,20 +54,28 @@ function toSheetData(name: string, ws: XLSX.WorkSheet): SheetData {
   };
 }
 
-export function readXlsxSheets(data: ArrayBuffer): SheetData[] {
+// 통합 문서를 열고 1904 날짜 체계를 거부한다. 가져오기도 같은 규칙을 쓴다.
+export function openWorkbook(data: ArrayBuffer, forImport = false): XLSX.WorkBook {
   let wb: XLSX.WorkBook;
   try {
-    wb = open(data);
+    wb = open(data, forImport);
   } catch {
     throw new ExportError('파일을 열 수 없음 (다른 프로그램에서 사용 중?)');
   }
   if (wb.Workbook?.WBProps?.date1904) {
     throw new ExportError('1904 날짜 체계는 지원하지 않음');
   }
-  // 차트 시트는 셀이 없어 빈 배열로 내보내지므로 건너뛴다.
-  return wb.SheetNames.filter((n) => wb.Sheets[n]['!type'] !== 'chart').map((n) =>
-    toSheetData(n, wb.Sheets[n]),
-  );
+  return wb;
+}
+
+// 차트 시트는 셀이 없어 빈 배열로 내보내지므로 건너뛴다.
+export function worksheetNames(wb: XLSX.WorkBook): string[] {
+  return wb.SheetNames.filter((n) => wb.Sheets[n]['!type'] !== 'chart');
+}
+
+export function readXlsxSheets(data: ArrayBuffer): SheetData[] {
+  const wb = openWorkbook(data);
+  return worksheetNames(wb).map((n) => toSheetData(n, wb.Sheets[n]));
 }
 
 // 목록 시트의 B2부터 첫 빈 칸까지. 앞뒤 공백을 지우고 중복은 처음 것만 남긴다.
