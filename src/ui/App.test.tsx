@@ -617,7 +617,17 @@ describe('App (이미지 색인 공급)', () => {
   };
 
   function fakeSource() {
-    const lib = { resolve: vi.fn(async () => ({ kind: 'missing' as const })), thumbnail: vi.fn(), dispose: vi.fn() };
+    const lib = {
+      // 고르기 창이 읽는 빈 색인.
+      entries: [],
+      find: () => [],
+      slices: async () => [],
+      resolve: vi.fn(async () => ({ kind: 'missing' as const })),
+      thumbnail: vi.fn(),
+      dispose: vi.fn(),
+      peekResolve: () => null,
+      peekThumbnail: () => null,
+    };
     const source = {
       get: async () => lib,
       refresh: async () => lib,
@@ -677,6 +687,7 @@ describe('App (이미지 색인 공급)', () => {
     expect(deps.requestPermission).toHaveBeenCalledWith(ASSETS_HANDLE);
     await waitFor(() => expect(deps.createLibrarySource).toHaveBeenCalledWith(ASSETS_HANDLE));
     await waitFor(() => expect(within(dlg).queryByText('Unity 에셋 폴더 권한을 다시 허락해 주세요.')).toBeNull());
+    expect(await within(dlg).findByText('PNG가 없어요.')).toBeTruthy();
   });
 
   it('에셋 폴더를 새로 고르면 색인 공급을 새로 만들고 이전 색인은 버린다', async () => {

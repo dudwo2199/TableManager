@@ -541,8 +541,15 @@
   min-width: 0;
 }
 
-.img-cell img {
+/* 썸네일 자리는 늘 22px로 잡아 둔다(불러오는 중·없음에도 이름이 움직이지 않게). */
+.img-cell .img-thumb {
   flex: none;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+}
+
+.img-cell img {
   width: 22px;
   height: 22px;
 }
@@ -564,6 +571,8 @@
 .img-cell[data-image='duplicate'] {
   color: var(--accent);
 }
+
+/* 색인을 읽지 못한 칸(error)은 확인하지 않는 칸(off)처럼 이름만 보인다. 이유는 풍선 도움말에 있다. */
 
 /* 이미지 고르기 창 */
 .dlg.ip {

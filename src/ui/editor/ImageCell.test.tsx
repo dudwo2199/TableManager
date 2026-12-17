@@ -17,6 +17,8 @@ function fakeSource(table: Record<string, ImageStatus>) {
   const lib = {
     resolve: vi.fn(async (value: string, _dir?: string): Promise<ImageStatus> => table[value] ?? { kind: 'missing' }),
     thumbnail: vi.fn(async (e: PngEntry) => `blob:${e.name}`),
+    peekResolve: vi.fn((_value: string, _dir?: string): ImageStatus | null => null),
+    peekThumbnail: vi.fn((_e: PngEntry, _s: unknown, _size: number): string | null => null),
   };
   const source: LibrarySource = {
     get: vi.fn(async () => lib as unknown as ImageLibrary),
@@ -104,5 +106,53 @@ describe('ImageCell', () => {
     await act(async () => release({ kind: 'ok', entry: entry('a.png'), slice: null }));
     expect(lib.thumbnail).not.toHaveBeenCalled();
     expect(err).not.toHaveBeenCalled();
+  });
+
+  it('썸네일 자리는 상태와 상관없이 늘 22px로 잡아 이름이 움직이지 않는다', async () => {
+    const { source } = fakeSource({ 'a.png': { kind: 'ok', entry: entry('a.png'), slice: null } });
+    const { container, rerender } = render(<ImageCell source={source} value="a.png" />);
+    const slot = () => container.querySelector<HTMLElement>('.img-cell > .img-thumb');
+    expect(root(container).dataset.image).toBe('loading');
+    expect(slot()).not.toBeNull();
+    await act(async () => {});
+    expect(slot()!.querySelector('img')).not.toBeNull();
+    rerender(<ImageCell source={source} value="zzz.png" />);
+    await act(async () => {});
+    expect(root(container).dataset.image).toBe('missing');
+    expect(slot()).not.toBeNull();
+    rerender(<ImageCell source={null} value="a.png" />);
+    expect(slot()).not.toBeNull();
+  });
+
+  it('이미 만든 썸네일이 있으면 첫 그림부터 보인다', () => {
+    const { source, lib } = fakeSource({});
+    const st: ImageStatus = { kind: 'ok', entry: entry('a.png'), slice: null };
+    lib.peekResolve.mockImplementation((v) => (v === 'a.png' ? st : null));
+    lib.peekThumbnail.mockImplementation(() => 'blob:cached');
+    const { container } = render(<ImageCell source={source} value="a.png" imageDir="Icons" />);
+    expect(root(container).dataset.image).toBe('ok');
+    expect(container.querySelector('img')!.getAttribute('src')).toBe('blob:cached');
+    expect(lib.peekResolve).toHaveBeenCalledWith('a.png', 'Icons');
+    expect(lib.peekThumbnail).toHaveBeenCalledWith(st.entry, null, 22);
+  });
+
+  it('바로 알 수 있는 없음도 첫 그림부터 보인다', () => {
+    const { source, lib } = fakeSource({});
+    lib.peekResolve.mockImplementation(() => ({ kind: 'missing' }));
+    const { container } = render(<ImageCell source={source} value="zzz.png" />);
+    expect(root(container).dataset.image).toBe('missing');
+    expect(root(container).title).toBe('이미지 없음 (zzz.png)');
+  });
+
+  it('색인을 읽지 못하면 error 상태와 실패 이유를 보인다', async () => {
+    const { source } = fakeSource({});
+    source.get = vi.fn(async () => {
+      throw new Error('권한 없음');
+    });
+    const { container } = render(<ImageCell source={source} value="a.png" />);
+    await act(async () => {});
+    expect(root(container).dataset.image).toBe('error');
+    expect(root(container).title).toBe('이미지 확인 실패: 권한 없음');
+    expect(container.textContent).toBe('a.png');
   });
 });

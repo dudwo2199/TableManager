@@ -577,6 +577,8 @@ describe('Grid 이미지 열', () => {
         slice: null,
       })),
       thumbnail: vi.fn(async () => 'blob:x'),
+      peekResolve: () => null,
+      peekThumbnail: () => null,
     };
     const source = {
       get: async () => lib,
@@ -647,6 +649,8 @@ describe('Grid 이미지 고르기', () => {
       slices: async () => [],
       resolve: async (value: string) => ({ kind: 'ok' as const, entry: { ...entries[0], name: value }, slice: null }),
       thumbnail: async () => null,
+      peekResolve: () => null,
+      peekThumbnail: () => null,
     };
     return {
       get: async () => lib,
