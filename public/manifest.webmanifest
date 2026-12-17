@@ -3,7 +3,7 @@
   "short_name": "TableManager",
   "description": "게임 데이터 테이블 편집·JSON 내보내기",
   "lang": "ko",
-  "id": "./",
+  "id": "/TableManager/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

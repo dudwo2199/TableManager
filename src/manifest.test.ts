@@ -11,4 +11,9 @@ describe('manifest.webmanifest', () => {
     expect(manifest.file_handlers[0].accept['application/x-tablemanager']).toEqual(['.kgtm']);
     expect(manifest.launch_handler).toEqual({ client_mode: 'focus-existing' });
   });
+
+  it('앱 id가 같은 사이트의 다른 앱(KGBone 등)과 겹치지 않는다', () => {
+    // "./"는 사이트 주소(https://dudwo2199.github.io/) 기준으로 계산돼 다른 앱과 같은 id가 된다
+    expect(manifest.id).toBe('/TableManager/');
+  });
 });
