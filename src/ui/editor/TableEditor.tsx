@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { LibrarySource } from '../../assets/source';
 import type { TableModel } from '../../editor/model';
 import FormulaBar from './FormulaBar';
 import Grid, { useModelRevision, type Selection } from './Grid';
@@ -17,10 +18,21 @@ export interface TableEditorProps {
   findRequest: number;
   /** 그리드나 수식줄에 확정 전 글자(원래 값과 다른)가 있는지가 바뀔 때 불린다. */
   onDraft?: (pending: boolean) => void;
+  /** 이미지 열 셀이 쓸 색인 공급. 없으면 이름만 보인다. */
+  images?: LibrarySource | null;
 }
 
 /** 테이블 하나의 편집 화면: 수식줄, 그리드, 시트 탭과 상태줄. */
-export default function TableEditor({ model, sheet, selection, onSheet, onSelect, findRequest, onDraft }: TableEditorProps) {
+export default function TableEditor({
+  model,
+  sheet,
+  selection,
+  onSheet,
+  onSelect,
+  findRequest,
+  onDraft,
+  images = null,
+}: TableEditorProps) {
   useModelRevision(model);
   const [notice, showNotice] = useNotice();
   const wrap = useRef<HTMLDivElement>(null);
@@ -58,6 +70,7 @@ export default function TableEditor({ model, sheet, selection, onSheet, onSelect
         onNotice={showNotice}
         findRequest={findRequest}
         onDraft={reportDraft('grid')}
+        images={images}
       />
       <div className="sheet-bar">
         <SheetTabs model={model} sheet={active} onSheet={onSheet} onNotice={showNotice} />

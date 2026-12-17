@@ -5,9 +5,11 @@ import type { CopiedCells, TableModel } from '../../editor/model';
 import { colLetter, isFlagged } from '../../export/convert';
 import { displayText, editText, editedCell } from '../../kgtm/format';
 import type { KgtmCell } from '../../kgtm/types';
+import type { LibrarySource } from '../../assets/source';
 import ColumnDialog from './ColumnDialog';
 import ContextMenu, { type MenuItem } from './ContextMenu';
 import FindBar from './FindBar';
+import ImageCell from './ImageCell';
 import './grid.css';
 
 /** 고른 범위(1부터). (row, col)이 활성 셀, (row2, col2)가 반대쪽 끝. */
@@ -106,6 +108,8 @@ export interface GridProps {
   findRequest?: number;
   /** 입력 중인(확정 전) 글자가 원래 값과 다른지가 바뀔 때 불린다(창 닫기 전 확인용). */
   onDraft?: (pending: boolean) => void;
+  /** 이미지 열 셀이 이미지를 찾아볼 색인 공급. 없으면(null) 이름만 보인다. */
+  images?: LibrarySource | null;
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -121,6 +125,9 @@ interface RowContext {
   lefts: number[];
   leftGap: boolean;
   rightGap: boolean;
+  /** 보이는 열 가운데 이미지 열 → 이미지 폴더. */
+  imageCols: Map<number, string | undefined>;
+  images: LibrarySource | null;
 }
 
 interface RowProps {
@@ -154,6 +161,8 @@ const GridRow = memo(function GridRow({ r, ctx, selFrom, selTo, activeCol }: Row
     const fc = c <= frozenCols;
     const selected = c >= selFrom && c <= selTo;
     const error = v !== null && typeof v === 'object' && v.kind === 'error';
+    // 이미지 열의 데이터 행에서 계산값이 빈 글자가 아니면 이미지로 그린다. 글자가 아닌 값은 지금처럼 글자로.
+    const image = r > BAND_ROWS && typeof v === 'string' && v.trim() !== '' && ctx.imageCols.has(c);
     let text = valueText(v);
     const cls: string[] = [];
     if (r === 1) {
@@ -184,7 +193,11 @@ const GridRow = memo(function GridRow({ r, ctx, selFrom, selTo, activeCol }: Row
         aria-invalid={error ? 'true' : undefined}
         aria-selected={selected ? 'true' : undefined}
       >
-        {text}
+        {image ? (
+          <ImageCell source={ctx.images} value={v as string} imageDir={ctx.imageCols.get(c)} />
+        ) : (
+          text
+        )}
       </td>
     );
   };
@@ -221,6 +234,7 @@ export default function Grid({
   viewport,
   findRequest,
   onDraft,
+  images = null,
 }: GridProps) {
   const rev = useModelRevision(model);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -320,8 +334,24 @@ export default function Grid({
     for (let c = colStart; c <= colEnd; c++) cols.push(c);
     const flagged = new Map<number, boolean>();
     for (const c of cols) flagged.set(c, isFlagged(model.value(sheet, 1, c)));
-    return { model, sheet, cols, flagged, frozenRows, frozenCols, contentCols, lefts, leftGap: leftGap > 0, rightGap: rightGap > 0 };
-  }, [model, sheet, rev, colStart, colEnd, frozenRows, frozenCols, contentCols, lefts, leftGap, rightGap]);
+    const columns = model.columns(sheet);
+    const imageCols = new Map<number, string | undefined>();
+    for (const c of cols) if (columns[c - 1]?.type === 'image') imageCols.set(c, columns[c - 1].imageDir);
+    return {
+      model,
+      sheet,
+      cols,
+      flagged,
+      frozenRows,
+      frozenCols,
+      contentCols,
+      lefts,
+      leftGap: leftGap > 0,
+      rightGap: rightGap > 0,
+      imageCols,
+      images,
+    };
+  }, [model, sheet, rev, colStart, colEnd, frozenRows, frozenCols, contentCols, lefts, leftGap, rightGap, images]);
   const { cols, flagged } = ctx;
 
   const rows: number[] = [];

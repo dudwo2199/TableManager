@@ -178,6 +178,39 @@ describe('열 머리 메뉴', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('열 설정…: 이미지 폴더는 Assets 기준으로 정리해 저장한다', async () => {
+    const { user, model, sheet } = setup(tableRows([['a']]));
+    await user.pointer({ keys: '[MouseRight]', target: colHead(1) });
+    await choose('열 설정…');
+    await user.selectOptions(screen.getByLabelText('타입'), '이미지');
+    await user.type(screen.getByLabelText('이미지 폴더'), 'Assets/Icons/');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(model.columns(sheet)[0]).toEqual({ type: 'image', imageDir: 'Icons' });
+  });
+
+  it('열 설정…: 이미지 폴더가 Assets 밖이면 오류 문구를 보이고 저장하지 않는다', async () => {
+    const { user, model, sheet } = setup(tableRows([['a']]));
+    await user.pointer({ keys: '[MouseRight]', target: colHead(1) });
+    await choose('열 설정…');
+    await user.selectOptions(screen.getByLabelText('타입'), '이미지');
+    await user.type(screen.getByLabelText('이미지 폴더'), '../x');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    expect(screen.getByRole('alert').textContent).toContain('이미지 폴더는 Assets 안의 상대 경로로');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(model.columns(sheet)).toEqual([]);
+  });
+
+  it('열 설정…: 이미지 폴더에 Assets만 적으면 비운 것과 같다', async () => {
+    const { user, model, sheet } = setup(tableRows([['a']]));
+    await user.pointer({ keys: '[MouseRight]', target: colHead(1) });
+    await choose('열 설정…');
+    await user.selectOptions(screen.getByLabelText('타입'), '이미지');
+    await user.type(screen.getByLabelText('이미지 폴더'), 'Assets');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    expect(model.columns(sheet)[0]).toEqual({ type: 'image' });
+  });
+
   it('열 설정…: 일반으로 바꾸면 이미지 설정이 지워진다', async () => {
     const { user, model, sheet } = setup(tableRows([['a']]));
     model.setColumn(sheet, 1, { width: 120, type: 'image', imageDir: 'X' });

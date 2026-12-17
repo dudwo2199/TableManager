@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { TableModel } from '../../editor/model';
 import type { KgtmCell, KgtmDoc } from '../../kgtm/types';
+import type { LibrarySource } from '../../assets/source';
 import FormulaBar from './FormulaBar';
 import Grid, { type Selection } from './Grid';
 
@@ -563,5 +564,75 @@ describe('Grid 찾기', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByLabelText('찾기')).toBeNull();
     expect(document.activeElement).toBe(document.querySelector('input.grid-editor'));
+  });
+});
+
+describe('Grid 이미지 열', () => {
+  /** 해석을 부른 값을 적어 두는 가짜 색인 공급. 모두 ok로 본다. */
+  function fakeSource() {
+    const lib = {
+      resolve: vi.fn(async (value: string) => ({
+        kind: 'ok' as const,
+        entry: { name: value, dir: '', file: {} as FileSystemFileHandle, meta: null },
+        slice: null,
+      })),
+      thumbnail: vi.fn(async () => 'blob:x'),
+    };
+    const source = {
+      get: async () => lib,
+      refresh: async () => lib,
+      peek: () => lib,
+      subscribe: () => () => {},
+    } as unknown as LibrarySource;
+    return { source, lib };
+  }
+
+  function setupImages(rows: KgtmCell[][]) {
+    const model = TableModel.open(docOf(rows));
+    const sheet = model.sheets[0].id;
+    model.setColumn(sheet, 1, { type: 'image', imageDir: 'Icons' });
+    const { source, lib } = fakeSource();
+    render(<Grid model={model} sheet={sheet} selection={{ row: 1, col: 1, row2: 1, col2: 1 }} onSelect={() => {}} viewport={VIEWPORT} images={source} />);
+    return { model, sheet, lib };
+  }
+
+  const imgCell = (addr: string) => cell(addr)!.querySelector<HTMLElement>('.img-cell');
+
+  it('image 열의 5행부터 ImageCell을 그리고, 1~4행과 일반 열은 글자 그대로다', async () => {
+    setupImages([[1, 1], [], ['아이콘', '이름'], ['icon', 'name'], ['a.png', 'b.png']]);
+    await act(async () => {});
+    expect(imgCell('A5')!.dataset.image).toBe('ok');
+    expect(imgCell('A5')!.querySelector('img')!.getAttribute('src')).toBe('blob:x');
+    expect(imgCell('A4')).toBeNull();
+    expect(cell('A4')!.textContent).toBe('icon');
+    expect(imgCell('B5')).toBeNull();
+    expect(cell('B5')!.textContent).toBe('b.png');
+  });
+
+  it('수식 셀은 계산값으로, 글자가 아닌 값은 글자로 그린다', async () => {
+    const { lib } = setupImages([[1], [], ['아이콘'], ['icon'], ['a.png'], ['=A5'], [7]]);
+    await act(async () => {});
+    expect(imgCell('A6')!.textContent).toBe('a.png');
+    expect(lib.resolve).toHaveBeenCalledWith('a.png', 'Icons');
+    expect(imgCell('A7')).toBeNull();
+    expect(cell('A7')!.textContent).toBe('7');
+  });
+
+  it('보이지 않는 행은 해석하지 않는다', async () => {
+    const { lib } = setupImages([[1], [], ['아이콘'], ['icon'], ...Array.from({ length: 500 }, (_, i) => [`i${i}.png`])]);
+    await act(async () => {});
+    const asked = lib.resolve.mock.calls.map((c) => c[0]);
+    expect(asked).toContain('i0.png');
+    expect(asked).not.toContain('i400.png');
+    expect(asked.length).toBeLessThan(50);
+  });
+
+  it('열을 이미지로 바꾸면 다시 그린다', async () => {
+    const { model, sheet } = setupImages([[1, 1], [], ['a', 'b'], ['a', 'b'], ['a.png', 'b.png']]);
+    await act(async () => {});
+    expect(imgCell('B5')).toBeNull();
+    act(() => model.setColumn(sheet, 2, { type: 'image' }));
+    await act(async () => {});
+    expect(imgCell('B5')!.dataset.image).toBe('ok');
   });
 });

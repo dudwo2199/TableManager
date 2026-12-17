@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
+import type { LibrarySource } from '../assets/source';
 import { TableModel } from '../editor/model';
 import type { ExportResult, Progress } from '../export/runner';
 import { serializeKgtm } from '../kgtm/format';
@@ -42,6 +43,8 @@ export interface ShellProps {
   assetsWarning: string;
   onPickAssets(): void;
   onRegrantAssets(): void;
+  /** 에셋 폴더 이미지 색인 공급. 에셋 폴더가 없거나 권한이 없으면 null. */
+  images: LibrarySource | null;
   /** 고른 테이블을 내보낸다(저장은 끝난 뒤). */
   onExport(folder: ProjectFolder, names: string[], onProgress: (p: Progress) => void): Promise<ExportResult[]>;
   /** 작업 폴더를 다시 고른다. 저장 안 한 편집이 있으면 Shell이 먼저 묻는다. */
@@ -107,6 +110,7 @@ export default function Shell({
   assetsWarning,
   onPickAssets,
   onRegrantAssets,
+  images,
   onExport,
   onChangeWorkspace,
   launch,
@@ -605,6 +609,7 @@ export default function Shell({
                 onSheet={(sheet) => updateCurrent({ sheet })}
                 onSelect={(selection) => updateCurrent({ selection })}
                 findRequest={findRequest}
+                images={images}
                 onDraft={(pending) => {
                   draftPending.current = pending;
                 }}

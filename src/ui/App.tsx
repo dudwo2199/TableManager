@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './app.css';
+import { createLibrarySource as realCreateLibrarySource } from '../assets/source';
 import { exportAll as realExportAll } from '../export/runner';
 import { loadHandle as realLoad, saveHandle as realSave, type HandleKey } from '../platform/handleStore';
 import {
@@ -39,6 +40,7 @@ export interface AppDeps extends ShellDeps {
   requestPermission: typeof realRequest;
   projectExportFs: typeof realProjectExportFs;
   exportAll: typeof realExportAll;
+  createLibrarySource: typeof realCreateLibrarySource;
 }
 
 const defaultDeps: AppDeps = {
@@ -64,6 +66,7 @@ const defaultDeps: AppDeps = {
   tableStamp: realTableStamp,
   projectExportFs: realProjectExportFs,
   exportAll: realExportAll,
+  createLibrarySource: realCreateLibrarySource,
 };
 
 type View =
@@ -196,8 +199,15 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
     }
   }
 
+  // 에셋 폴더 이미지 색인 공급. 핸들·권한이 바뀌면 새로 만들고, 이전 것이 읽어 둔 색인은 버린다.
+  const images = useMemo(
+    () => (assetsHandle !== null && assetsGranted ? deps.createLibrarySource(assetsHandle) : null),
+    [deps, assetsHandle, assetsGranted],
+  );
+  useEffect(() => () => images?.peek()?.dispose(), [images]);
+
   function exportTables(folder: ProjectFolder, names: string[], onProgress: (p: Progress) => void) {
-    return deps.exportAll(names, deps.projectExportFs(folder, assetsGranted ? assetsHandle : null), onProgress);
+    return deps.exportAll(names, deps.projectExportFs(folder, assetsGranted ? assetsHandle : null, images), onProgress);
   }
 
   const assets: AssetsState = {
@@ -219,6 +229,7 @@ export default function App({ deps = defaultDeps }: { deps?: AppDeps }) {
         assetsWarning={assetsWarning}
         onPickAssets={() => void pickAssets()}
         onRegrantAssets={() => void regrantAssets()}
+        images={images}
         onExport={exportTables}
         onChangeWorkspace={() => void pickWorkspace()}
         launch={launch}

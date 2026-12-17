@@ -10,6 +10,7 @@ import type { ExportResult, Progress } from '../export/runner';
 import type { OpenedFolder, ProjectFolder } from '../platform/project';
 import type { ImportDeps } from './ImportDialog';
 import type { Permission } from '../platform/workspace';
+import type { LibrarySource } from '../assets/source';
 import { copyDirError, type ProjectSettings } from '../project/settings';
 
 afterEach(cleanup);
@@ -77,6 +78,15 @@ function makeDeps(o: Opts = {}) {
       copy: assets ? { dirName: 'TableDataJ', write: async () => {} } : null,
     })),
     exportAll: vi.fn(async (names: string[], _fs?: unknown, _onProgress?: (p: Progress) => void) => o.results ?? names.map((n) => okResult(n))),
+    // 색인을 훑지 않는 가짜(이미지 열이 없으면 쓰이지 않는다).
+    createLibrarySource: vi.fn(
+      (_assets: FileSystemDirectoryHandle): LibrarySource => ({
+        get: () => new Promise(() => {}),
+        refresh: () => new Promise(() => {}),
+        peek: () => null,
+        subscribe: () => () => {},
+      }),
+    ),
   };
   return deps as typeof deps & AppDeps;
 }
@@ -205,7 +215,7 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     expect(screen.getByText(/시트 1개, 3행\./)).toBeTruthy();
     expect(screen.getByText(/Unity 폴더에도 복사했어요\./)).toBeTruthy();
     expect(deps.exportAll.mock.calls[0][0]).toEqual(['PL_CHARACTER', 'PL_STAGE']);
-    expect(deps.projectExportFs).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project' }), ASSETS_HANDLE);
+    expect(deps.projectExportFs).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project' }), ASSETS_HANDLE, expect.anything());
     // 선택 유지, 다시 내보내기 가능
     expect((screen.getByRole('checkbox', { name: 'PL_STAGE' }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole('button', { name: '내보내기' }) as HTMLButtonElement).disabled).toBe(false);
@@ -542,5 +552,75 @@ describe('App (.kgtm 파일 연결)', () => {
     await tableButton('PL_STAGE');
     await launch([{ kind: 'file', name: 'a.txt' } as unknown as FileSystemHandle, { kind: 'directory', name: 'x.kgtm' } as unknown as FileSystemHandle]);
     expect(deps.launchedTableName).not.toHaveBeenCalled();
+  });
+});
+
+describe('App (이미지 색인 공급)', () => {
+  const FILE = { kind: 'file', name: 'PL_STAGE.kgtm' } as unknown as FileSystemFileHandle;
+  const imageDoc: KgtmDoc = {
+    format: 'tablemanager-table',
+    version: 1,
+    sheets: [{ name: 'S', columns: [{ type: 'image' }], frozen: { rows: 4, cols: 0 }, rows: [[1], [], ['아이콘'], ['icon'], ['a.png']] }],
+  };
+
+  function fakeSource() {
+    const lib = { resolve: vi.fn(async () => ({ kind: 'missing' as const })), thumbnail: vi.fn(), dispose: vi.fn() };
+    const source = {
+      get: async () => lib,
+      refresh: async () => lib,
+      peek: () => lib,
+      subscribe: () => () => {},
+    } as unknown as LibrarySource;
+    return { source, lib };
+  }
+
+  /** 파일 연결로 이미지 열이 있는 테이블을 연다. */
+  async function openImageTable(o: Opts) {
+    let consumer: ((p: { files: readonly FileSystemHandle[] }) => void) | null = null;
+    const deps = makeDeps(o);
+    const made: ReturnType<typeof fakeSource>[] = [];
+    deps.createLibrarySource = vi.fn(() => {
+      const s = fakeSource();
+      made.push(s);
+      return s.source;
+    });
+    deps.launchQueue = { setConsumer: (c) => (consumer = c) };
+    deps.launchedTableName = vi.fn(async () => 'PL_STAGE');
+    deps.readTable.mockImplementation(async () => imageDoc);
+    render(<App deps={deps} />);
+    await tableButton('PL_STAGE');
+    act(() => consumer!({ files: [FILE] }));
+    await waitFor(() => expect(document.querySelector('td[data-addr="A5"] .img-cell')).not.toBeNull());
+    return { deps, made, user: userEvent.setup() };
+  }
+  const imgState = () => document.querySelector<HTMLElement>('td[data-addr="A5"] .img-cell')!.dataset.image;
+
+  it('에셋 폴더 권한이 있으면 색인 공급을 만들어 그리드와 내보내기에 넘긴다', async () => {
+    const { deps, made, user } = await openImageTable({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE } });
+    expect(deps.createLibrarySource).toHaveBeenCalledWith(ASSETS_HANDLE);
+    await waitFor(() => expect(imgState()).toBe('missing'));
+    expect(made[0].lib.resolve).toHaveBeenCalledWith('a.png', '');
+    const dlg = await openExport(user);
+    await user.click(within(dlg).getByRole('button', { name: '내보내기' }));
+    await screen.findByText('성공 2');
+    expect(deps.projectExportFs).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project' }), ASSETS_HANDLE, made[0].source);
+  });
+
+  it('에셋 폴더 권한이 없으면 null이라 이미지 칸은 off다', async () => {
+    const perms = new Map<FileSystemDirectoryHandle, Permission>([[ASSETS_HANDLE, 'prompt']]);
+    const { deps } = await openImageTable({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE }, perms });
+    expect(imgState()).toBe('off');
+    expect(deps.createLibrarySource).not.toHaveBeenCalled();
+  });
+
+  it('에셋 폴더를 새로 고르면 색인 공급을 새로 만들고 이전 색인은 버린다', async () => {
+    const other = handle('Assets');
+    const { deps, made, user } = await openImageTable({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE } });
+    await waitFor(() => expect(imgState()).toBe('missing'));
+    deps.pickDirectory.mockResolvedValueOnce(other);
+    const dlg = await openExport(user);
+    await user.click(within(dlg).getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' }));
+    await waitFor(() => expect(deps.createLibrarySource).toHaveBeenLastCalledWith(other));
+    expect(made[0].lib.dispose).toHaveBeenCalled();
   });
 });

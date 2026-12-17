@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { normalizeImageDir } from '../../assets/imageRef';
 import type { TableModel } from '../../editor/model';
 import { colLetter } from '../../export/convert';
 import './grid.css';
@@ -33,12 +34,16 @@ export default function ColumnDialog({ model, sheet, col, defaultWidth, onClose 
         return;
       }
     }
-    const imageDir = dir.trim();
-    model.setColumn(sheet, col, {
-      width: next,
-      type: image ? 'image' : undefined,
-      imageDir: image && imageDir !== '' ? imageDir : undefined,
-    });
+    let imageDir: string | undefined;
+    if (image) {
+      const norm = normalizeImageDir(dir);
+      if ('error' in norm) {
+        setError(norm.error);
+        return;
+      }
+      imageDir = norm.dir === '' ? undefined : norm.dir;
+    }
+    model.setColumn(sheet, col, { width: next, type: image ? 'image' : undefined, imageDir });
     onClose();
   };
 

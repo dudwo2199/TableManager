@@ -67,6 +67,7 @@ function setup(opts: { files?: Record<string, FileValue>; folder?: ProjectFolder
       assetsWarning=""
       onPickAssets={vi.fn()}
       onRegrantAssets={vi.fn()}
+      images={null}
       onExport={onExport}
       onChangeWorkspace={onChangeWorkspace}
     />,
@@ -575,6 +576,7 @@ describe('Shell 밖에서 바뀐 파일', () => {
         assetsWarning=""
         onPickAssets={vi.fn()}
         onRegrantAssets={vi.fn()}
+        images={null}
         onExport={vi.fn(async () => [])}
         onChangeWorkspace={vi.fn()}
       />,

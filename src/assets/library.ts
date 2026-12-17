@@ -20,6 +20,13 @@ export function dirLabel(dir: string): string {
   return dir === '' ? 'Assets' : dir;
 }
 
+/** 해석 결과가 문제면 경고 글자(위치 없이), 괜찮으면 null. 내보내기 경고와 셀 풍선 도움말이 함께 쓴다. */
+export function imageProblem(value: string, st: ImageStatus): string | null {
+  if (st.kind === 'missing') return `이미지 없음 (${value})`;
+  if (st.kind === 'duplicate') return `같은 이름 이미지 ${st.dirs.length}개 (${st.dirs.map(dirLabel).join(', ')})`;
+  return null;
+}
+
 /** 숨김(.) 폴더와 끝이 ~인 폴더는 Unity가 가져오지 않는다. */
 const skipped = (name: string) => name.startsWith('.') || name.endsWith('~');
 
