@@ -3,13 +3,14 @@ import type { ClipboardEvent, CSSProperties, KeyboardEvent, MouseEvent, ReactNod
 import { clipboardText, fromTsv, toTsv, valueText } from '../../editor/clipboard';
 import type { CopiedCells, TableModel } from '../../editor/model';
 import { colLetter, isFlagged } from '../../export/convert';
-import { displayText, editText, editedCell } from '../../kgtm/format';
+import { cellFromInput, displayText, editText, editedCell } from '../../kgtm/format';
 import type { KgtmCell } from '../../kgtm/types';
 import type { LibrarySource } from '../../assets/source';
 import ColumnDialog from './ColumnDialog';
 import ContextMenu, { type MenuItem } from './ContextMenu';
 import FindBar from './FindBar';
 import ImageCell from './ImageCell';
+import ImagePicker from './ImagePicker';
 import './grid.css';
 
 /** 고른 범위(1부터). (row, col)이 활성 셀, (row2, col2)가 반대쪽 끝. */
@@ -110,6 +111,8 @@ export interface GridProps {
   onDraft?: (pending: boolean) => void;
   /** 이미지 열 셀이 이미지를 찾아볼 색인 공급. 없으면(null) 이름만 보인다. */
   images?: LibrarySource | null;
+  /** 이미지 고르기 창의 [Unity 에셋 폴더 고르기]. */
+  onPickAssets?: () => void;
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -235,6 +238,7 @@ export default function Grid({
   findRequest,
   onDraft,
   images = null,
+  onPickAssets,
 }: GridProps) {
   const rev = useModelRevision(model);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -258,6 +262,8 @@ export default function Grid({
   // 행 번호·열 머리 오른쪽 클릭 메뉴, 열 설정 창, 열 머리 경계를 끄는 중인 너비.
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [colDialog, setColDialog] = useState<number | null>(null);
+  // 이미지 고르기 창을 연 셀(null이면 닫힘).
+  const [picker, setPicker] = useState<{ sheet: number; row: number; col: number } | null>(null);
   const [dragW, setDragW] = useState<{ col: number; width: number } | null>(null);
   // 찾기 창(null이면 닫힘)과 찾는 글자.
   const [findQuery, setFindQuery] = useState<string | null>(null);
@@ -528,7 +534,46 @@ export default function Grid({
     return items;
   };
 
+  // ---- 이미지 고르기 ----
+  /** 이미지 열의 데이터 행(5행부터) 셀인지. */
+  const isImageCell = (row: number, col: number) => row > BAND_ROWS && model.columns(sheet)[col - 1]?.type === 'image';
+
+  // 고른 값은 앞에 '를 붙여 글자로 넣는다(=로 시작하는 이름도 수식이 되지 않게). 되돌리기 하나.
+  const pickImage = (value: string | null) => {
+    const at = picker;
+    setPicker(null);
+    focusEditor();
+    if (!at) return;
+    const next = value === null ? null : cellFromInput("'" + value);
+    const prev = model.input(at.sheet, at.row, at.col);
+    if (prev === next) return;
+    model.setCell(at.sheet, at.row, at.col, next);
+    onEdit?.({ row: at.row, col: at.col, row2: at.row, col2: at.col });
+  };
+
+  const pickerCurrent = (at: { sheet: number; row: number; col: number }) => {
+    const v = model.value(at.sheet, at.row, at.col);
+    return typeof v === 'string' && v.trim() !== '' ? v : null;
+  };
+
   const onHeaderMenu = (e: MouseEvent) => {
+    // 이미지 열 데이터 셀: [이미지 고르기…]. 다른 셀은 브라우저 메뉴 그대로.
+    const td = (e.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+    if (td) {
+      const row = Number(td.dataset.row);
+      const col = Number(td.dataset.col);
+      if (!isImageCell(row, col)) return;
+      e.preventDefault();
+      commit();
+      const inside = row >= rMin && row <= rMax && col >= cMin && col <= cMax;
+      if (!inside) select({ row, col, row2: row, col2: col }, null);
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        items: [{ label: '이미지 고르기…', onSelect: () => setPicker({ sheet, row, col }) }],
+      });
+      return;
+    }
     const th = (e.target as HTMLElement).closest<HTMLElement>('th[data-row], th[data-col]');
     if (!th) return;
     e.preventDefault();
@@ -729,8 +774,14 @@ export default function Grid({
     }
   };
 
+  // 이미지 열 데이터 셀은 고르기 창을 연다(F2·글자 입력은 그대로 편집).
   const onDoubleClick = (e: MouseEvent) => {
-    if (cellAt(e)) startEdit('edit');
+    const at = cellAt(e);
+    if (!at) return;
+    if (isImageCell(at.row, at.col)) {
+      commit();
+      setPicker({ sheet, row: at.row, col: at.col });
+    } else startEdit('edit');
   };
 
   // ---- 그리기 ----
@@ -821,6 +872,19 @@ export default function Grid({
             setColDialog(null);
             focusEditor();
           }}
+        />
+      )}
+      {picker !== null && (
+        <ImagePicker
+          source={images}
+          imageDir={model.columns(picker.sheet)[picker.col - 1]?.imageDir}
+          current={pickerCurrent(picker)}
+          onPick={pickImage}
+          onClose={() => {
+            setPicker(null);
+            focusEditor();
+          }}
+          onPickAssets={onPickAssets}
         />
       )}
       <div

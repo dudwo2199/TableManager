@@ -636,3 +636,110 @@ describe('Grid 이미지 열', () => {
     expect(imgCell('B5')!.dataset.image).toBe('ok');
   });
 });
+
+describe('Grid 이미지 고르기', () => {
+  /** 고르기 창이 쓸 가짜 색인: Icons/a.png, Icons/=x.png. */
+  function pickerSource() {
+    const entries = ['a.png', '=x.png'].map((name) => ({ name, dir: 'Icons', file: {} as FileSystemFileHandle, meta: null }));
+    const lib = {
+      entries,
+      find: (name: string) => entries.filter((e) => e.name === name),
+      slices: async () => [],
+      resolve: async (value: string) => ({ kind: 'ok' as const, entry: { ...entries[0], name: value }, slice: null }),
+      thumbnail: async () => null,
+    };
+    return {
+      get: async () => lib,
+      refresh: async () => lib,
+      peek: () => lib,
+      subscribe: () => () => {},
+    } as unknown as LibrarySource;
+  }
+
+  function setupPick(rows: KgtmCell[][]) {
+    const model = TableModel.open(docOf(rows));
+    const sheet = model.sheets[0].id;
+    model.setColumn(sheet, 1, { type: 'image', imageDir: 'Icons' });
+    const source = pickerSource();
+    function Host() {
+      const [sel, setSel] = useState<Selection>({ row: 1, col: 1, row2: 1, col2: 1 });
+      return <Grid model={model} sheet={sheet} selection={sel} onSelect={setSel} viewport={VIEWPORT} images={source} />;
+    }
+    render(<Host />);
+    return { model, sheet, user: userEvent.setup() };
+  }
+
+  const rows = (): KgtmCell[][] => [[1, 1], [], ['아이콘', '이름'], ['icon', 'name'], ['old.png', 'b']];
+
+  it('이미지 열 5행 셀을 더블클릭하면 고르기 창이 열리고 편집하지 않는다', async () => {
+    const { user } = setupPick(rows());
+    await act(async () => {});
+    await user.dblClick(cell('A5')!);
+    expect(screen.getByRole('dialog', { name: '이미지 고르기' })).toBeTruthy();
+    expect(document.querySelector('input.grid-editor.on')).toBeNull();
+  });
+
+  it('일반 열과 이미지 열의 4행은 더블클릭하면 지금처럼 편집이다', async () => {
+    const { user } = setupPick(rows());
+    await act(async () => {});
+    await user.dblClick(cell('B5')!);
+    expect(document.querySelector('input.grid-editor.on')).not.toBeNull();
+    expect(screen.queryByRole('dialog', { name: '이미지 고르기' })).toBeNull();
+    await user.keyboard('{Escape}');
+    await user.dblClick(cell('A4')!);
+    expect(document.querySelector('input.grid-editor.on')).not.toBeNull();
+    expect(screen.queryByRole('dialog', { name: '이미지 고르기' })).toBeNull();
+  });
+
+  it('F2는 이미지 열에서도 편집이다', async () => {
+    const { user } = setupPick(rows());
+    await act(async () => {});
+    await user.click(cell('A5')!);
+    await user.keyboard('{F2}');
+    expect(document.querySelector('input.grid-editor.on')).not.toBeNull();
+    expect(screen.queryByRole('dialog', { name: '이미지 고르기' })).toBeNull();
+  });
+
+  it('고르면 셀이 글자가 되고, 되돌리기 한 번에 원래 값으로 돌아간다', async () => {
+    const { model, sheet, user } = setupPick(rows());
+    await act(async () => {});
+    await user.dblClick(cell('A5')!);
+    await act(async () => {});
+    await user.dblClick(screen.getByRole('option', { name: 'a.png' }));
+    expect(screen.queryByRole('dialog', { name: '이미지 고르기' })).toBeNull();
+    expect(model.input(sheet, 5, 1)).toBe('a.png');
+    act(() => model.undo());
+    expect(model.input(sheet, 5, 1)).toBe('old.png');
+  });
+
+  it('=로 시작하는 이름은 수식이 아니라 글자로 들어간다', async () => {
+    const { model, sheet, user } = setupPick(rows());
+    await act(async () => {});
+    await user.dblClick(cell('A5')!);
+    await act(async () => {});
+    await user.dblClick(screen.getByRole('option', { name: '=x.png' }));
+    expect(model.input(sheet, 5, 1)).toBe("'=x.png");
+    expect(model.value(sheet, 5, 1)).toBe('=x.png');
+  });
+
+  it('[선택 안 함]은 셀을 비운다', async () => {
+    const { model, sheet, user } = setupPick(rows());
+    await act(async () => {});
+    await user.dblClick(cell('A5')!);
+    await act(async () => {});
+    await user.click(screen.getByRole('button', { name: '선택 안 함' }));
+    expect(model.input(sheet, 5, 1)).toBeNull();
+  });
+
+  it('오른쪽 메뉴의 [이미지 고르기…]는 이미지 열 5행 이상에서만 보인다', async () => {
+    const { user } = setupPick(rows());
+    await act(async () => {});
+    fireEvent.contextMenu(cell('B5')!);
+    expect(screen.queryByRole('menuitem', { name: '이미지 고르기…' })).toBeNull();
+    fireEvent.contextMenu(cell('A4')!);
+    expect(screen.queryByRole('menuitem', { name: '이미지 고르기…' })).toBeNull();
+    fireEvent.contextMenu(cell('A5')!);
+    await user.click(screen.getByRole('menuitem', { name: '이미지 고르기…' }));
+    expect(screen.getByRole('dialog', { name: '이미지 고르기' })).toBeTruthy();
+  });
+});

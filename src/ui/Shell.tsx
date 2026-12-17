@@ -610,6 +610,7 @@ export default function Shell({
                 onSelect={(selection) => updateCurrent({ selection })}
                 findRequest={findRequest}
                 images={images}
+                onPickAssets={onPickAssets}
                 onDraft={(pending) => {
                   draftPending.current = pending;
                 }}

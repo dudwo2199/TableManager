@@ -565,3 +565,169 @@
 .img-cell[data-image='duplicate'] {
   color: var(--accent);
 }
+
+/* 이미지 고르기 창 */
+.dlg.ip {
+  width: min(760px, calc(100vw - 48px));
+  height: min(560px, calc(100vh - 48px));
+}
+
+.ip-search {
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.ip-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.ip-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.ip-body {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 8px;
+  min-height: 0;
+}
+
+.ip-tree {
+  flex: none;
+  width: 180px;
+  overflow: auto;
+  padding: 4px 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.ip-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ip-dir-row:hover {
+  background: var(--btn);
+}
+
+.ip-dir-row.on {
+  background: var(--btn);
+  color: var(--accent);
+}
+
+.ip-twist {
+  flex: none;
+  width: 14px;
+  color: var(--dim);
+  text-align: center;
+}
+
+.ip-list {
+  flex: 1 1 auto;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.ip-none {
+  margin: 12px;
+}
+
+.ip-canvas {
+  position: relative;
+}
+
+.ip-cell {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px;
+  box-sizing: border-box;
+}
+
+.ip-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ip-item:hover {
+  background: var(--btn);
+}
+
+.ip-item.on {
+  border-color: var(--accent);
+  background: var(--btn);
+}
+
+.ip-slice .ip-item {
+  font-style: italic;
+}
+
+.ip-thumb {
+  width: 64px;
+  height: 64px;
+}
+
+.ip-thumb img {
+  width: 64px;
+  height: 64px;
+  image-rendering: pixelated;
+}
+
+.ip-name,
+.ip-dir {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ip-dir {
+  color: var(--dim);
+  font-size: 10px;
+}
+
+.ip-slices {
+  margin-top: 2px;
+  padding: 0 6px;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--dim);
+  font-size: 10px;
+}
+
+.ip-slices[aria-expanded='true'] {
+  color: var(--accent);
+}
+
+.ip-refresh {
+  margin-right: auto;
+}
