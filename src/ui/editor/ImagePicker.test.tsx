@@ -89,9 +89,35 @@ describe('ImagePicker', () => {
     expect(names()).toEqual(['b.png']);
   });
 
-  it('폴더를 누르면 그 폴더와 하위만 보인다', async () => {
-    const { user } = open();
+  it('이미지 폴더가 있으면 그 폴더가 뿌리라 밖의 폴더·PNG는 보이지 않는다', async () => {
+    open();
     await act(async () => {});
+    expect(screen.queryByRole('treeitem', { name: 'Assets' })).toBeNull();
+    expect(screen.queryByRole('treeitem', { name: 'Other' })).toBeNull();
+    expect(screen.getAllByRole('treeitem').map((t) => t.getAttribute('aria-label'))).toEqual(['Icons', 'Sub']);
+    expect(names()).toEqual(['a.png', 'b.png']);
+    // 다른 폴더의 같은 이름(Other/a.png)은 겹침으로 세지 않는다.
+    expect(screen.getAllByRole('option').map((o) => o.querySelector('.ip-dir')?.textContent ?? null)).toEqual([null, null]);
+  });
+
+  it('이미지 폴더 안에서만 같은 이름을 센다', async () => {
+    const lib = fakeLibrary([entry('x.png', 'Icons'), entry('x.png', 'Other'), entry('y.png', 'Icons'), entry('y.png', 'Icons/Sub')]);
+    open({ source: fakeSource(lib), imageDir: 'icons' });
+    await act(async () => {});
+    expect(names()).toEqual(['x.png', 'y.png', 'y.png']);
+    expect(screen.getAllByRole('option').map((o) => o.querySelector('.ip-dir')?.textContent ?? null)).toEqual([
+      null,
+      'Icons',
+      'Icons/Sub',
+    ]);
+  });
+
+  it('폴더를 누르면 그 폴더와 하위만 보인다', async () => {
+    const { user } = open({ imageDir: '' });
+    await act(async () => {});
+    expect(names()).toEqual(['a.png', 'a.png', 'b.png']);
+    await user.click(screen.getByRole('treeitem', { name: 'Other' }));
+    expect(names()).toEqual(['a.png']);
     await user.click(screen.getByRole('treeitem', { name: 'Assets' }));
     expect(names()).toEqual(['a.png', 'a.png', 'b.png']);
     // 같은 이름은 폴더 경로를 흐리게 보인다.
@@ -167,12 +193,36 @@ describe('ImagePicker', () => {
     expect(names()).toHaveLength(3);
   });
 
+  it('이미지 폴더에 PNG가 없으면 셀이 찾을 수 없으니 [고르기]·더블클릭·Enter로 고르지 않는다', async () => {
+    const { user, onPick } = open({ imageDir: 'Nope', current: 'b.png' });
+    await act(async () => {});
+    const pick = screen.getByRole('button', { name: '고르기' }) as HTMLButtonElement;
+    await user.click(screen.getByRole('option', { name: 'b.png' }));
+    expect(pick.disabled).toBe(true);
+    await user.dblClick(screen.getByRole('option', { name: 'b.png' }));
+    await user.keyboard('{Enter}');
+    expect(onPick).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '선택 안 함' }));
+    expect(onPick).toHaveBeenCalledWith(null);
+  });
+
   it('source가 null이면 안내와 에셋 폴더 고르기 버튼을 보인다', async () => {
     const { user, onPickAssets } = open({ source: null });
     expect(screen.getByText('Unity 에셋 폴더를 골라 주세요.')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Unity 에셋 폴더 고르기' }));
     expect(onPickAssets).toHaveBeenCalled();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
+  });
+
+  it('에셋 폴더 권한이 풀렸으면 다시 허락 버튼과 바꾸기 버튼을 보인다', async () => {
+    const onRegrantAssets = vi.fn();
+    const { user, onPickAssets } = open({ source: null, needsPermission: true, onRegrantAssets });
+    expect(screen.getByText('Unity 에셋 폴더 권한을 다시 허락해 주세요.')).toBeTruthy();
+    expect(screen.queryByText('Unity 에셋 폴더를 골라 주세요.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '권한 다시 허락' }));
+    expect(onRegrantAssets).toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' }));
+    expect(onPickAssets).toHaveBeenCalled();
   });
 
   it('훑는 중에는 안내를 보인다', () => {

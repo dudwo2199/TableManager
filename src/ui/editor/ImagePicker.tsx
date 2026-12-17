@@ -16,8 +16,12 @@ export interface ImagePickerProps {
   /** 고른 값(name 또는 name#slice). [선택 안 함]이면 null. */
   onPick(value: string | null): void;
   onClose(): void;
-  /** [Unity 에셋 폴더 고르기]. */
+  /** [Unity 에셋 폴더 고르기]·[Unity 에셋 폴더 바꾸기]. */
   onPickAssets?(): void;
+  /** 저장된 에셋 폴더는 있지만 권한을 다시 받아야 하면 true. */
+  needsPermission?: boolean;
+  /** [권한 다시 허락]. */
+  onRegrantAssets?(): void;
 }
 
 export const PICK_THUMB = 64;
@@ -55,6 +59,12 @@ interface PerLib<T> {
 const parentOf = (dir: string) => (dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : '');
 const baseOf = (dir: string) => (dir === '' ? 'Assets' : dir.slice(dir.lastIndexOf('/') + 1));
 const under = (dir: string, folder: string) => folder === '' || dir === folder || dir.startsWith(folder + '/');
+/** dir이 소문자 폴더 base 안(하위 포함)인지. 대소문자를 무시한다(ImageLibrary.find와 같다). */
+const inDir = (dir: string, base: string) => {
+  if (base === '') return true;
+  const d = dir.toLowerCase();
+  return d === base || d.startsWith(base + '/');
+};
 
 /** 폴더와 그 위 폴더들(Assets 포함). */
 function ancestors(dir: string): string[] {
@@ -67,7 +77,16 @@ function ancestors(dir: string): string[] {
   return out;
 }
 
-export default function ImagePicker({ source, imageDir, current, onPick, onClose, onPickAssets }: ImagePickerProps) {
+export default function ImagePicker({
+  source,
+  imageDir,
+  current,
+  onPick,
+  onClose,
+  onPickAssets,
+  needsPermission = false,
+  onRegrantAssets,
+}: ImagePickerProps) {
   // ---- 색인 읽기 ----
   // refresh: [새로 고침]으로 다시 훑는 요청. 새 색인 알림을 받으면 다시 get한다.
   const [ask, setAsk] = useState({ n: 0, refresh: false });
@@ -96,19 +115,27 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
   const refresh = () => setAsk((a) => ({ n: a.n + 1, refresh: true }));
 
   // ---- 폴더 ----
-  const folders = useMemo(() => {
-    const set = new Set<string>();
-    for (const e of lib?.entries ?? []) for (const d of ancestors(e.dir)) set.add(d);
-    return [...set].sort();
-  }, [lib]);
-
-  // 처음 열 폴더: imageDir(대소문자 무시)에 PNG가 없으면 Assets.
+  // 뿌리: 셀과 내보내기 검사는 imageDir(대소문자 무시, 하위 포함) 안에서만 찾으니 그 폴더만 보인다.
+  // imageDir에 PNG가 없으면 Assets 전체를 보이되 아무것도 고를 수 없다(골라도 셀이 찾지 못한다).
   const start = useMemo(() => {
     const want = (imageDir ?? '').toLowerCase();
-    if (want === '') return { dir: '', missing: false };
-    const hit = folders.find((d) => d.toLowerCase() === want);
-    return hit === undefined ? { dir: '', missing: true } : { dir: hit, missing: false };
-  }, [folders, imageDir]);
+    if (want === '' || !lib) return { dir: '', missing: false };
+    const hit = lib.entries.find((e) => inDir(e.dir, want));
+    if (!hit) return { dir: '', missing: true };
+    return { dir: hit.dir.split('/').slice(0, want.split('/').length).join('/'), missing: false };
+  }, [lib, imageDir]);
+
+  /** 뿌리 안의 PNG들. */
+  const scoped = useMemo(
+    () => (lib?.entries ?? []).filter((e) => inDir(e.dir, start.dir.toLowerCase())),
+    [lib, start.dir],
+  );
+
+  const folders = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of scoped) for (const d of ancestors(e.dir)) if (inDir(d.toLowerCase(), start.dir.toLowerCase())) set.add(d);
+    return [...set].sort();
+  }, [scoped, start.dir]);
 
   const [folderPick, setFolderPick] = useState<string | null>(null);
   const folder = folderPick !== null && folders.includes(folderPick) ? folderPick : start.dir;
@@ -135,9 +162,9 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
       out.push({ dir: d, level, hasKids: ks.length > 0 });
       if (opened.has(d)) for (const k of ks) walk(k, level + 1);
     };
-    if (folders.length > 0) walk('', 1);
+    if (folders.length > 0) walk(start.dir, 1);
     return out;
-  }, [folders, opened]);
+  }, [folders, opened, start.dir]);
 
   // ---- 조각·썸네일(보이는 것만 읽는다) ----
   const [slices, setSlices] = useState<PerLib<SpriteSlice[]>>({ lib: null, map: new Map() });
@@ -186,8 +213,7 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
     if (!lib) return;
     if (chosen !== undefined || !current) return;
     const ref = parseImageRef(current);
-    const found = lib.find(ref.file, start.dir);
-    const e = found[0] ?? lib.find(ref.file)[0];
+    const e = lib.find(ref.file, start.dir)[0];
     if (!e) return;
     let alive = true;
     const pick = (key: string, value: string) => setChosen((c) => (c === undefined ? { key, value } : c));
@@ -213,18 +239,19 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
   }, [lib]);
 
   // ---- 목록 ----
+  // 같은 이름은 뿌리 안에서만 센다(셀이 겹친다고 보는 범위).
   const dupNames = useMemo(() => {
     const count = new Map<string, number>();
-    for (const e of lib?.entries ?? []) count.set(e.name, (count.get(e.name) ?? 0) + 1);
+    for (const e of scoped) count.set(e.name, (count.get(e.name) ?? 0) + 1);
     return count;
-  }, [lib]);
+  }, [scoped]);
 
   const files = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (lib?.entries ?? [])
+    return scoped
       .filter((e) => under(e.dir, folder) && (q === '' || e.name.toLowerCase().includes(q)))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
-  }, [lib, folder, query]);
+  }, [scoped, folder, query]);
 
   const items: Item[] = [];
   for (const e of files) {
@@ -283,8 +310,10 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
 
   // 검색·폴더로 가려진 항목은 고르지 않는다(보이지 않는 것을 Enter·[고르기]로 고르지 않게).
   const selected = chosen && items.some((it) => it.key === chosen.key) ? chosen : null;
+  // imageDir에 PNG가 없으면 어느 것을 골라도 셀이 찾지 못하니 [선택 안 함]만 된다.
+  const canPick = !start.missing;
   const pickSelected = () => {
-    if (selected) onPick(selected.value);
+    if (selected && canPick) onPick(selected.value);
   };
 
   const toggleSlices = (e: PngEntry) =>
@@ -298,7 +327,23 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
 
   // ---- 그리기 ----
   let body;
-  if (!source) {
+  if (!source && needsPermission) {
+    body = (
+      <div className="ip-empty">
+        <p className="note">Unity 에셋 폴더 권한을 다시 허락해 주세요.</p>
+        {onRegrantAssets && (
+          <button type="button" className="btn" onClick={onRegrantAssets}>
+            권한 다시 허락
+          </button>
+        )}
+        {onPickAssets && (
+          <button type="button" className="btn" onClick={onPickAssets}>
+            Unity 에셋 폴더 바꾸기
+          </button>
+        )}
+      </div>
+    );
+  } else if (!source) {
     body = (
       <div className="ip-empty">
         <p className="note">Unity 에셋 폴더를 골라 주세요.</p>
@@ -375,7 +420,9 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
                       className={isOn ? 'ip-item on' : 'ip-item'}
                       title={`${it.value}\n${it.entry.dir === '' ? 'Assets' : `Assets/${it.entry.dir}`}`}
                       onClick={() => setChosen({ key: it.key, value: it.value })}
-                      onDoubleClick={() => onPick(it.value)}
+                      onDoubleClick={() => {
+                        if (canPick) onPick(it.value);
+                      }}
                     >
                       <span className="ip-thumb">
                         {url && <img src={url} alt="" width={PICK_THUMB} height={PICK_THUMB} />}
@@ -444,7 +491,7 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
           <button type="button" className="btn" onClick={onClose}>
             취소
           </button>
-          <button type="button" className="btn-primary" disabled={!selected} onClick={pickSelected}>
+          <button type="button" className="btn-primary" disabled={!selected || !canPick} onClick={pickSelected}>
             고르기
           </button>
         </div>

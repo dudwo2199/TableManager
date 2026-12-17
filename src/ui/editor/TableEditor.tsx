@@ -22,6 +22,10 @@ export interface TableEditorProps {
   images?: LibrarySource | null;
   /** 이미지 고르기 창의 [Unity 에셋 폴더 고르기]. */
   onPickAssets?: () => void;
+  /** 저장된 에셋 폴더의 권한을 다시 받아야 하면 true. */
+  assetsNeedPermission?: boolean;
+  /** 이미지 고르기 창의 [권한 다시 허락]. */
+  onRegrantAssets?: () => void;
 }
 
 /** 테이블 하나의 편집 화면: 수식줄, 그리드, 시트 탭과 상태줄. */
@@ -35,6 +39,8 @@ export default function TableEditor({
   onDraft,
   images = null,
   onPickAssets,
+  assetsNeedPermission = false,
+  onRegrantAssets,
 }: TableEditorProps) {
   useModelRevision(model);
   const [notice, showNotice] = useNotice();
@@ -75,6 +81,8 @@ export default function TableEditor({
         onDraft={reportDraft('grid')}
         images={images}
         onPickAssets={onPickAssets}
+        assetsNeedPermission={assetsNeedPermission}
+        onRegrantAssets={onRegrantAssets}
       />
       <div className="sheet-bar">
         <SheetTabs model={model} sheet={active} onSheet={onSheet} onNotice={showNotice} />

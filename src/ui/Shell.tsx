@@ -611,6 +611,8 @@ export default function Shell({
                 findRequest={findRequest}
                 images={images}
                 onPickAssets={onPickAssets}
+                assetsNeedPermission={assets.needsPermission}
+                onRegrantAssets={onRegrantAssets}
                 onDraft={(pending) => {
                   draftPending.current = pending;
                 }}

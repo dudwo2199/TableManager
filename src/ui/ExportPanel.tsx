@@ -150,25 +150,27 @@ export default function ExportPanel({
                   {workspace.copyDirError ?? 'tablemanager.json에 Unity 복사 위치(unity.copyDir)가 없어요. 복사는 건너뛰어요.'}
                 </p>
               ) : (
-                <>
-                  <p className="path wrap">{`Assets/${copyDir}`}</p>
-                  {assets.needsPermission ? (
-                    <button type="button" className="btn" onClick={onRegrantAssets}>
-                      Unity 에셋 폴더 권한 다시 허락
-                    </button>
-                  ) : !assets.ready ? (
-                    <button type="button" className="btn" onClick={onPickAssets}>
-                      Unity 에셋 폴더 고르기
-                    </button>
-                  ) : null}
-                  {(assets.ready || assets.needsPermission) && (
-                    <button type="button" className="btn" disabled={running} onClick={onPickAssets}>
-                      Unity 에셋 폴더 바꾸기
-                    </button>
-                  )}
-                  {assetsWarning !== '' && <p className="error-text">{assetsWarning}</p>}
-                </>
+                <p className="path wrap">{`Assets/${copyDir}`}</p>
               )}
+            </div>
+            {/* 에셋 폴더는 복사와 이미지 확인이 함께 쓴다. 복사 위치가 없어도 늘 보인다. */}
+            <div>
+              <p className="label">Unity 에셋 폴더</p>
+              {assets.needsPermission ? (
+                <button type="button" className="btn" onClick={onRegrantAssets}>
+                  Unity 에셋 폴더 권한 다시 허락
+                </button>
+              ) : !assets.ready ? (
+                <button type="button" className="btn" onClick={onPickAssets}>
+                  Unity 에셋 폴더 고르기
+                </button>
+              ) : null}
+              {(assets.ready || assets.needsPermission) && (
+                <button type="button" className="btn" disabled={running} onClick={onPickAssets}>
+                  Unity 에셋 폴더 바꾸기
+                </button>
+              )}
+              {assetsWarning !== '' && <p className="error-text">{assetsWarning}</p>}
             </div>
           </div>
         </div>
@@ -228,13 +230,13 @@ export default function ExportPanel({
 const MAX_WARN_LINES = 20;
 
 function successLine(r: ExportResult, copy: CopyState): string {
-  const base = `시트 ${r.sheets}개, ${r.rows}행.`;
-  if (r.warning !== '') {
-    const lines = r.warning.split('\n');
-    const shown = lines.length > MAX_WARN_LINES ? [...lines.slice(0, MAX_WARN_LINES), `… 외 ${lines.length - MAX_WARN_LINES}개`] : lines;
-    return `${base}\n${shown.join('\n')}`;
-  }
-  if (copy === 'done') return `${base} Unity 폴더에도 복사했어요.`;
-  if (copy === 'skipped-no-assets') return `${base} Unity 폴더에는 복사하지 않았어요(에셋 폴더 권한 필요).`;
-  return base;
+  const lines = r.warning === '' ? [] : r.warning.split('\n');
+  // 복사가 실패했으면 그 경고가 첫 줄이라 복사 문구를 붙이지 않는다.
+  const copyFailed = lines[0]?.startsWith('복사 실패: ') ?? false;
+  let head = `시트 ${r.sheets}개, ${r.rows}행.`;
+  if (copy === 'done' && !copyFailed) head += ' Unity 폴더에도 복사했어요.';
+  else if (copy === 'skipped-no-assets') head += ' Unity 폴더에는 복사하지 않았어요(에셋 폴더 권한 필요).';
+  if (lines.length === 0) return head;
+  const shown = lines.length > MAX_WARN_LINES ? [...lines.slice(0, MAX_WARN_LINES), `… 외 ${lines.length - MAX_WARN_LINES}개`] : lines;
+  return `${head}\n${shown.join('\n')}`;
 }

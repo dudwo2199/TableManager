@@ -113,6 +113,10 @@ export interface GridProps {
   images?: LibrarySource | null;
   /** 이미지 고르기 창의 [Unity 에셋 폴더 고르기]. */
   onPickAssets?: () => void;
+  /** 저장된 에셋 폴더의 권한을 다시 받아야 하면 true. */
+  assetsNeedPermission?: boolean;
+  /** 이미지 고르기 창의 [권한 다시 허락]. */
+  onRegrantAssets?: () => void;
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -239,6 +243,8 @@ export default function Grid({
   onDraft,
   images = null,
   onPickAssets,
+  assetsNeedPermission = false,
+  onRegrantAssets,
 }: GridProps) {
   const rev = useModelRevision(model);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -885,6 +891,8 @@ export default function Grid({
             focusEditor();
           }}
           onPickAssets={onPickAssets}
+          needsPermission={assetsNeedPermission}
+          onRegrantAssets={onRegrantAssets}
         />
       )}
       <div

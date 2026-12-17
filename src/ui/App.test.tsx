@@ -234,6 +234,36 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     expect(screen.getAllByText(/Unity 폴더에도 복사했어요\./)).toHaveLength(1);
   });
 
+  it('이미지 경고가 있어도 복사 문구는 남고, 경고는 20줄까지 보이고 나머지는 개수로 줄인다', async () => {
+    const lines = Array.from({ length: 25 }, (_, i) => `S!B${i + 5}: 이미지 없음 (x${i}.png)`);
+    const deps = makeDeps({
+      saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE },
+      results: [okResult('PL_CHARACTER', { warning: lines.join('\n') }), okResult('PL_STAGE')],
+    });
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    await openExport(user);
+    await user.click(screen.getByRole('button', { name: '내보내기' }));
+    const item = (await screen.findByText(/S!B5: 이미지 없음/)).textContent!;
+    expect(item.split('\n')).toEqual(['시트 1개, 3행. Unity 폴더에도 복사했어요.', ...lines.slice(0, 20), '… 외 5개']);
+    expect(screen.getAllByText(/Unity 폴더에도 복사했어요\./)).toHaveLength(2);
+  });
+
+  it('복사하지 않았을 때도 이미지 경고와 함께 그 문구를 보인다', async () => {
+    const deps = makeDeps({
+      saved: { workspace: WS_HANDLE },
+      results: [okResult('PL_CHARACTER', { warning: '이미지 확인 건너뜀 (Unity 에셋 폴더를 골라 주세요)' }), okResult('PL_STAGE')],
+    });
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    await openExport(user);
+    await user.click(screen.getByRole('button', { name: '내보내기' }));
+    const item = (await screen.findByText(/이미지 확인 건너뜀/)).textContent!;
+    expect(item).toBe(
+      '시트 1개, 3행. Unity 폴더에는 복사하지 않았어요(에셋 폴더 권한 필요).\n이미지 확인 건너뜀 (Unity 에셋 폴더를 골라 주세요)',
+    );
+  });
+
   it('복사 대상이 없으면 첫 문장만 보인다', async () => {
     const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder: project({ copyDir: '' }) });
     const user = userEvent.setup();
@@ -351,6 +381,29 @@ describe('App (프로젝트 폴더 내보내기 화면)', () => {
     await openExport(userEvent.setup());
     expect(await screen.findByRole('button', { name: 'Unity 에셋 폴더 권한 다시 허락' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' })).toBeTruthy();
+  });
+
+  it('복사 위치가 없어도 에셋 폴더 고르기·바꾸기·경고 줄은 늘 보인다', async () => {
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE }, folder: project({ copyDir: '' }) });
+    deps.pickDirectory.mockResolvedValueOnce(handle('Other'));
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    const dlg = await openExport(user);
+    await user.click(await within(dlg).findByRole('button', { name: 'Unity 에셋 폴더 고르기' }));
+    expect(await within(dlg).findByText(/고른 폴더\(Other\)가 Assets가 아니에요/)).toBeTruthy();
+    expect(within(dlg).getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' })).toBeTruthy();
+    expect(within(dlg).queryByText(/^Assets\//)).toBeNull();
+  });
+
+  it('복사 위치가 없어도 에셋 폴더 권한이 풀렸으면 다시 허락할 수 있다', async () => {
+    const perms = new Map<FileSystemDirectoryHandle, Permission>([[ASSETS_HANDLE, 'prompt']]);
+    const deps = makeDeps({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE }, perms, folder: project({ copyDir: '' }) });
+    const user = userEvent.setup();
+    render(<App deps={deps} />);
+    const dlg = await openExport(user);
+    await user.click(await within(dlg).findByRole('button', { name: 'Unity 에셋 폴더 권한 다시 허락' }));
+    expect(deps.requestPermission).toHaveBeenCalledWith(ASSETS_HANDLE);
+    await waitFor(() => expect(within(dlg).queryByRole('button', { name: 'Unity 에셋 폴더 권한 다시 허락' })).toBeNull());
   });
 
   it('이름이 Assets인 폴더에는 경고가 없다', async () => {
@@ -611,6 +664,19 @@ describe('App (이미지 색인 공급)', () => {
     const { deps } = await openImageTable({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE }, perms });
     expect(imgState()).toBe('off');
     expect(deps.createLibrarySource).not.toHaveBeenCalled();
+  });
+
+  it('에셋 폴더 권한이 풀렸으면 이미지 고르기 창에서 다시 허락할 수 있다', async () => {
+    const perms = new Map<FileSystemDirectoryHandle, Permission>([[ASSETS_HANDLE, 'prompt']]);
+    const { deps, user } = await openImageTable({ saved: { workspace: WS_HANDLE, assets: ASSETS_HANDLE }, perms });
+    await user.dblClick(document.querySelector<HTMLElement>('td[data-addr="A5"]')!);
+    const dlg = await screen.findByRole('dialog', { name: '이미지 고르기' });
+    expect(within(dlg).getByText('Unity 에셋 폴더 권한을 다시 허락해 주세요.')).toBeTruthy();
+    expect(within(dlg).getByRole('button', { name: 'Unity 에셋 폴더 바꾸기' })).toBeTruthy();
+    await user.click(within(dlg).getByRole('button', { name: '권한 다시 허락' }));
+    expect(deps.requestPermission).toHaveBeenCalledWith(ASSETS_HANDLE);
+    await waitFor(() => expect(deps.createLibrarySource).toHaveBeenCalledWith(ASSETS_HANDLE));
+    await waitFor(() => expect(within(dlg).queryByText('Unity 에셋 폴더 권한을 다시 허락해 주세요.')).toBeNull());
   });
 
   it('에셋 폴더를 새로 고르면 색인 공급을 새로 만들고 이전 색인은 버린다', async () => {
