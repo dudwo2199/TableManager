@@ -108,7 +108,10 @@ describe('slices 실패 재시도', () => {
 });
 
 describe('thumbnail', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   function setup(decodeImpl?: DecodeImage) {
     let n = 0;
@@ -119,10 +122,11 @@ describe('thumbnail', () => {
       revokeObjectURL: (u: string) => { revoked.push(u); },
     }));
     const drawn: number[][] = [];
+    const ctx: { imageSmoothingEnabled?: boolean } = {};
     const canvas = {
       width: 0,
       height: 0,
-      getContext: () => ({}),
+      getContext: () => ctx,
       toBlob: (cb: (b: Blob | null) => void) => cb(new Blob(['x'])),
     };
     const real = document.createElement.bind(document);
@@ -137,7 +141,7 @@ describe('thumbnail', () => {
           close: () => {},
         })),
     );
-    return { decode, urls, revoked, drawn, canvas };
+    return { decode, urls, revoked, drawn, canvas, ctx };
   }
 
   it('같은 키 동시 요청은 한 번만 만든다', async () => {
@@ -177,5 +181,161 @@ describe('thumbnail', () => {
     const t = setup(async () => { throw new Error('깨진 이미지'); });
     const lib = await ImageLibrary.scan(make(), t.decode);
     expect(await lib.thumbnail(lib.entries[0], null, 22)).toBeNull();
+  });
+
+  /** 늦게 끝나는 Promise. */
+  function later<T>() {
+    let release!: (v: T) => void;
+    const p = new Promise<T>((r) => (release = r));
+    return { p, release };
+  }
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+
+  it('한 시트의 조각 썸네일 8개는 이미지를 한 번만 푼다', async () => {
+    const t = setup();
+    const lib = await ImageLibrary.scan(make(), t.decode);
+    const e = lib.entries.find((x) => x.meta)!;
+    const slices = Array.from({ length: 8 }, (_, i) => ({ name: `s${i}`, left: i * 8, top: 0, width: 8, height: 8 }));
+    const urls = await Promise.all(slices.map((sl) => lib.thumbnail(e, sl, 22)));
+    expect(new Set(urls).size).toBe(8);
+    expect(t.decode).toHaveBeenCalledTimes(1);
+  });
+
+  it('동시에 10개를 부탁해도 한 번에 4개까지만 푼다', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const gates: (() => void)[] = [];
+    const t = setup(async () => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise<void>((r) => gates.push(r));
+      inFlight--;
+      return { width: 8, height: 8, draw: () => {}, close: () => {} };
+    });
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 10; i++) files[`p${i}.png`] = png(8, 8);
+    const lib = await ImageLibrary.scan(handle(dir(files)), t.decode);
+    expect(lib.entries).toHaveLength(10);
+    const all = Promise.all(lib.entries.map((e) => lib.thumbnail(e, null, 22)));
+    await flush();
+    expect(inFlight).toBe(4);
+    while (gates.length > 0) {
+      gates.shift()!();
+      await flush();
+    }
+    const urls = await all;
+    expect(urls.every((u) => u !== null)).toBe(true);
+    expect(peak).toBe(4);
+    expect(t.decode).toHaveBeenCalledTimes(10);
+  });
+
+  it('푼 이미지는 최근 4개만 들고, 밀려난 것은 닫는다', async () => {
+    const closed: number[] = [];
+    let n = 0;
+    const t = setup(async () => {
+      const id = n++;
+      return { width: 8, height: 8, draw: () => {}, close: () => { closed.push(id); } };
+    });
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 5; i++) files[`p${i}.png`] = png(8, 8);
+    const lib = await ImageLibrary.scan(handle(dir(files)), t.decode);
+    for (const e of lib.entries) await lib.thumbnail(e, null, 22);
+    expect(closed).toEqual([0]);
+    // 들고 있는 것은 다시 풀지 않는다.
+    await lib.thumbnail(lib.entries[4], null, 30);
+    expect(t.decode).toHaveBeenCalledTimes(5);
+    lib.dispose();
+    expect(closed.sort()).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('그리는 중인 이미지는 밀려나도 다 그린 뒤에 닫는다', async () => {
+    const closed: number[] = [];
+    let n = 0;
+    const t = setup(async () => {
+      const id = n++;
+      return { width: 8, height: 8, draw: () => {}, close: () => { closed.push(id); } };
+    });
+    const blob = later<Blob | null>();
+    let first = true;
+    t.canvas.toBlob = (cb: (b: Blob | null) => void) => {
+      if (first) {
+        first = false;
+        void blob.p.then(cb);
+      } else cb(new Blob(['x']));
+    };
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 5; i++) files[`p${i}.png`] = png(8, 8);
+    const lib = await ImageLibrary.scan(handle(dir(files)), t.decode);
+    const slow = lib.thumbnail(lib.entries[0], null, 22);
+    await flush();
+    for (const e of lib.entries.slice(1)) await lib.thumbnail(e, null, 22);
+    expect(closed).toEqual([]);
+    blob.release(new Blob(['x']));
+    expect(await slow).not.toBeNull();
+    expect(closed).toEqual([0]);
+  });
+
+  it('dispose하면 들고 있던 이미지를 닫는다', async () => {
+    const close = vi.fn();
+    const t = setup(async () => ({ width: 8, height: 8, draw: () => {}, close }));
+    const lib = await ImageLibrary.scan(make(), t.decode);
+    await lib.thumbnail(lib.entries[0], null, 22);
+    expect(close).not.toHaveBeenCalled();
+    lib.dispose();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('고해상도 화면에서는 화면 픽셀 크기로 그리고, 키울 때는 부드럽게 하지 않는다', async () => {
+    vi.stubGlobal('devicePixelRatio', 2);
+    const t = setup();
+    const lib = await ImageLibrary.scan(make(), t.decode);
+    const e = lib.entries.find((x) => x.meta)!;
+    await lib.thumbnail(e, { name: 'a_0', left: 0, top: 48, width: 32, height: 16 }, 64);
+    expect(t.canvas.width).toBe(128);
+    expect(t.canvas.height).toBe(128);
+    expect(t.drawn[0]).toEqual([0, 48, 32, 16, 0, 32, 128, 64]);
+    expect(t.ctx.imageSmoothingEnabled).toBe(false);
+  });
+
+  it('줄일 때는 부드럽게 그린다', async () => {
+    const t = setup();
+    const lib = await ImageLibrary.scan(make(), t.decode);
+    await lib.thumbnail(lib.entries[0], null, 22);
+    expect(t.ctx.imageSmoothingEnabled).toBe(true);
+  });
+});
+
+describe('peekThumbnail', () => {
+  it('만들어 둔 썸네일은 바로 돌려주고, 없으면 null', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:p', revokeObjectURL: () => {} }));
+    const real = document.createElement.bind(document);
+    const spy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) =>
+      tag === 'canvas'
+        ? { width: 0, height: 0, getContext: () => ({}), toBlob: (cb: (b: Blob | null) => void) => cb(new Blob(['x'])) }
+        : real(tag)) as typeof document.createElement);
+    const decode: DecodeImage = async () => ({ width: 8, height: 8, draw: () => {}, close: () => {} });
+    const lib = await ImageLibrary.scan(make(), decode);
+    const e = lib.entries[0];
+    expect(lib.peekThumbnail(e, null, 22)).toBeNull();
+    await lib.thumbnail(e, null, 22);
+    expect(lib.peekThumbnail(e, null, 22)).toBe('blob:p');
+    expect(lib.peekThumbnail(e, null, 30)).toBeNull();
+    spy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('peekResolve', () => {
+  it('조각을 읽어야 알 수 있으면 읽기 전에는 null, 읽은 뒤에는 바로 낸다', async () => {
+    const lib = await ImageLibrary.scan(make());
+    expect(lib.peekResolve('zzz.png')).toEqual({ kind: 'missing' });
+    expect(lib.peekResolve('a.png')).toEqual({ kind: 'duplicate', dirs: ['Icons', 'Other'] });
+    expect(lib.peekResolve('a.png', 'Icons')).toMatchObject({ kind: 'ok', slice: null });
+    expect(lib.peekResolve('a.png#a_0', 'Icons')).toBeNull();
+    await lib.resolve('a.png#a_0', 'Icons');
+    expect(lib.peekResolve('a.png#a_0', 'Icons')).toMatchObject({ kind: 'ok', slice: { name: 'a_0' } });
+    expect(lib.peekResolve('a.png#nope', 'Icons')).toEqual({ kind: 'missing' });
   });
 });

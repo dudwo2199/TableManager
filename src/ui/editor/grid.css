@@ -532,7 +532,7 @@
   color: var(--accent);
 }
 
-/* 이미지 열 셀: 썸네일과 이름 */
+/* 이미지 열 셀: 썸네일과 이름. 썸네일은 화면 픽셀 크기로 그려 두어 따로 늘리지 않는다. */
 .img-cell {
   display: flex;
   align-items: center;
@@ -545,7 +545,6 @@
   flex: none;
   width: 22px;
   height: 22px;
-  image-rendering: pixelated;
 }
 
 .img-cell .img-name {
@@ -698,7 +697,6 @@
 .ip-thumb img {
   width: 64px;
   height: 64px;
-  image-rendering: pixelated;
 }
 
 .ip-name,
