@@ -91,9 +91,9 @@ e2e/images.spec.ts          이미지 열 E2E
   - `pngSize(bytes: Uint8Array): { width: number; height: number } | null`. PNG 서명과 IHDR이 아니면 null.
   - `toSlices(rects: SpriteRect[], imageHeight: number): SpriteSlice[]`.
 
-- [ ] **Step 1: 실제 샘플 복사.** `C:/Users/dudwo/WorkSpace/ParadoxLight/Assets/Plugins/CircularScrollingList/_Demo/05-CustomContent/Sprites/ColorIcons.png.meta`(Unity 6000.3이 쓴 파일, 384×384 그림, 128×128 조각 9개, spriteMode 2)를 `tests/fixtures/unity/ColorIcons.png.meta`로 그대로 복사한다. 같은 프로젝트에서 `spriteMode: 1`인 `.png.meta` 하나를 골라 `single.png.meta`로 복사하고, 그 파일의 `sprites:` 아래에 옛 조각 항목 하나(`name: stale_0`, rect 0,0,16,16)를 손으로 넣는다. 이렇게 해서 "Single인데 옛 목록이 남은" 경우를 재현한다.
+- [ ] **Step 1: 실제 샘플 복사.** `C:/Users/dudwo/WorkSpace/ParadoxLight/Assets/Plugins/CircularScrollingList/_Demo/05-CustomContent/Sprites/ColorIcons.png.meta`(Unity 6000.3이 쓴 파일, 384×384 그림, 128×128 조각 8개, spriteMode 2)를 `tests/fixtures/unity/ColorIcons.png.meta`로 그대로 복사한다. 같은 프로젝트에서 `spriteMode: 1`인 `.png.meta` 하나를 골라 `single.png.meta`로 복사하고, 그 파일의 `sprites:` 아래에 옛 조각 항목 하나(`name: stale_0`, rect 0,0,16,16)를 손으로 넣는다. 이렇게 해서 "Single인데 옛 목록이 남은" 경우를 재현한다.
 - [ ] **Step 2: 실패하는 테스트 작성** (`meta.test.ts`, `// @vitest-environment node`)
-  - `ColorIcons.png.meta` → 9개. 첫 항목은 `{ name: 'ColorIcons_0', x: 0, y: 256, width: 128, height: 128 }`, 마지막 항목은 `ColorIcons_8`.
+  - `ColorIcons.png.meta` → 8개. 첫 항목은 `{ name: 'ColorIcons_0', x: 0, y: 256, width: 128, height: 128 }`, 마지막 항목은 `ColorIcons_7`.
   - `toSlices`(높이 384): `ColorIcons_0` → `{ left: 0, top: 0, width: 128, height: 128 }`, `ColorIcons_6`(y 0) → `top: 256`.
   - `single.png.meta` → `[]`. `stale_0`이 나오면 안 된다.
   - 손으로 만든 문자열: 조각 사이에 `outline:` 아래 `- - {x: 1, y: 2}` 중첩 목록이 있어도 두 조각을 모두 읽는다. `name: 'a b'`와 `name: "c#d"`는 `a b`와 `c#d`로 읽는다.
@@ -292,7 +292,7 @@ e2e/images.spec.ts          이미지 열 E2E
   - 흐름:
     1. 폴더를 고르고 ITEM을 연다. 이 시점에는 에셋 폴더가 없어서 `td[data-addr="B5"] [data-image="off"]`다.
     2. 내보내기 창에서 에셋 폴더를 고르면 B5가 `ok`(img가 보임), B7이 `missing`이 된다.
-    3. B7을 더블클릭하고 `조각 9개`를 펼쳐 `ColorIcons_0`을 고르면 B7 글자가 `ColorIcons.png#ColorIcons_0`이고 `ok`다.
+    3. B7을 더블클릭하고 `조각 8개`를 펼쳐 `ColorIcons_0`을 고르면 B7 글자가 `ColorIcons.png#ColorIcons_0`이고 `ok`다.
     4. 내보내면 성공하고 경고가 없다. B7을 `nope.png`로 되돌려(Ctrl+Z) 다시 내보내면 결과에 `ITEM!B7: 이미지 없음 (nope.png)`가 보인다.
     5. `Export/ITEM.json`에는 B열 값이 문자열 그대로 들어 있다.
 - [ ] **Step 3: 실행** — `npm run test:e2e` → 4 passed
