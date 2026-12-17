@@ -1,4 +1,5 @@
 import { checkImages, hasImageOutput } from '../assets/check';
+import type { ImageLibrary } from '../assets/library';
 import type { LibrarySource } from '../assets/source';
 import { computeDoc } from '../formula/engine';
 import { KgtmFormatError } from '../kgtm/format';
@@ -37,7 +38,10 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-async function exportOneInner(name: string, fs: ExportFs): Promise<ExportResult> {
+/** 이미지 검사에 쓸 색인을 얻는다. */
+type GetLibrary = () => Promise<ImageLibrary>;
+
+async function exportOneInner(name: string, fs: ExportFs, getLib: GetLibrary | null): Promise<ExportResult> {
   let doc: KgtmDoc | null;
   try {
     doc = await fs.readTable(name);
@@ -79,7 +83,7 @@ async function exportOneInner(name: string, fs: ExportFs): Promise<ExportResult>
       warnings.push('이미지 확인 건너뜀 (Unity 에셋 폴더를 골라 주세요)');
     } else {
       try {
-        warnings.push(...(await checkImages(doc, sheets, await fs.images.get())));
+        warnings.push(...(await checkImages(doc, sheets, await (getLib ? getLib() : fs.images.get()))));
       } catch (e) {
         warnings.push(`이미지 확인 실패: ${errText(e)}`);
       }
@@ -88,9 +92,9 @@ async function exportOneInner(name: string, fs: ExportFs): Promise<ExportResult>
   return { name, ok: true, message: '완료', sheets: converted.sheets, rows: converted.rows, warning: warnings.join('\n') };
 }
 
-export async function exportOne(name: string, fs: ExportFs): Promise<ExportResult> {
+export async function exportOne(name: string, fs: ExportFs, getLib: GetLibrary | null = null): Promise<ExportResult> {
   try {
-    return await exportOneInner(name, fs);
+    return await exportOneInner(name, fs, getLib);
   } catch (e) {
     return fail(name, `예기치 않은 오류: ${errText(e)}`);
   }
@@ -102,10 +106,15 @@ export async function exportAll(
   onProgress?: (p: Progress) => void,
 ): Promise<ExportResult[]> {
   const results: ExportResult[] = [];
+  // 내보내기마다 색인을 한 번 새로 훑는다(편집 중에 이미지가 바뀌었을 수 있다).
+  // image 열이 있는 표를 처음 만날 때 훑고, 나머지 표는 그 결과를 같이 쓴다. 실패하면 표마다 실패 경고가 된다.
+  const images = fs.images;
+  let fresh: Promise<ImageLibrary> | null = null;
+  const getLib: GetLibrary | null = images && (() => (fresh ??= images.refresh()));
   for (let index = 0; index < names.length; index++) {
     const name = names[index];
     onProgress?.({ type: 'table', index, name });
-    const result = await exportOne(name, fs);
+    const result = await exportOne(name, fs, getLib);
     results.push(result);
     onProgress?.({ type: 'done', index, result });
   }

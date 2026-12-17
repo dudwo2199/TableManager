@@ -8,6 +8,12 @@ describe('parseImageRef', () => {
     expect(parseImageRef('a#b.png#c')).toEqual({ file: 'a#b.png', slice: 'c' });
     expect(parseImageRef(' icon.png')).toEqual({ file: ' icon.png', slice: null });
   });
+  it('마지막 .png#(대소문자 무시)에서 나눠 조각 이름의 #를 지킨다', () => {
+    expect(parseImageRef('s.png#c#d')).toEqual({ file: 's.png', slice: 'c#d' });
+    expect(parseImageRef('x.PNG#y')).toEqual({ file: 'x.PNG', slice: 'y' });
+    expect(parseImageRef('a#b.png')).toEqual({ file: 'a#b.png', slice: null });
+    expect(parseImageRef('a#b')).toEqual({ file: 'a#b', slice: null });
+  });
 });
 
 describe('normalizeImageDir', () => {

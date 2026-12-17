@@ -71,6 +71,21 @@ describe('checkImages', () => {
   });
 });
 
+describe('checkImages 읽기 오류', () => {
+  it('파일 하나의 .meta를 못 읽어도 그 셀은 없음으로, 나머지 경고는 그대로 낸다', async () => {
+    const l = await lib();
+    const a = l.entries.find((e) => e.dir === 'Icons' && e.name === 'a.png')!;
+    const err = new Error('다시 가져오는 중');
+    err.name = 'NotReadableError';
+    a.meta = { getFile: async () => { throw err; } } as unknown as FileSystemFileHandle;
+    const doc = docOf(imgSheet('S', { type: 'image', imageDir: 'Icons' }, ['a.png#a_0', 'zzz.png', 'a.png']));
+    expect(await checkImages(doc, computeDoc(doc), l)).toEqual([
+      'S!B5: 이미지 없음 (a.png#a_0)',
+      'S!B6: 이미지 없음 (zzz.png)',
+    ]);
+  });
+});
+
 describe('hasImageOutput', () => {
   it('출력하는 image 열이 있을 때만 참', () => {
     const on = docOf(imgSheet('S', { type: 'image' }, []));

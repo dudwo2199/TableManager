@@ -2,13 +2,14 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseKgtm } from '../kgtm/format';
 import type { KgtmDoc } from '../kgtm/types';
 import { importXlsx } from '../xlsx/importXlsx';
 import { ExportError } from './convert';
 import type { LibrarySource } from '../assets/source';
 import { ImageLibrary } from '../assets/library';
+import { createLibrarySource } from '../assets/source';
 import { dir, handle } from '../platform/fakeFs.testutil';
 import { exportAll, exportOne, type ExportFs, type Progress } from './runner';
 
@@ -206,5 +207,44 @@ describe('이미지 검사', () => {
     const { fs } = makeFs({ T: imgDoc(['zzz.png']) }, { images: okSource(), copy: 'fail' });
     const r = await exportOne('T', fs);
     expect(r.warning).toBe('복사 실패: Client\nS!B5: 이미지 없음 (zzz.png)');
+  });
+
+  it('exportAll은 표가 둘이어도 색인을 한 번만 새로 훑고 그 결과로 검사한다', async () => {
+    let files: Record<string, Uint8Array> = {};
+    let scans = 0;
+    const scan = (h: FileSystemDirectoryHandle) => {
+      scans++;
+      return ImageLibrary.scan(h);
+    };
+    const src = createLibrarySource(handle(dir({})), (_h) => scan(handle(dir({ Icons: dir({ ...files }) }))));
+    // 처음 색인에는 a.png가 없다.
+    await src.get();
+    expect(scans).toBe(1);
+    files = { 'a.png': header };
+    const { fs } = makeFs({ A: imgDoc(['a.png']), B: imgDoc(['a.png']) }, { images: src });
+    const results = await exportAll(['A', 'B'], fs);
+    expect(scans).toBe(2);
+    expect(results.map((r) => r.warning)).toEqual(['', '']);
+    await exportAll(['A', 'B'], fs);
+    expect(scans).toBe(3);
+  });
+  it('exportAll에서 새로 훑기가 실패하면 image 열이 있는 표마다 실패 경고', async () => {
+    const { fs } = makeFs(
+      { A: imgDoc(['a.png']), B: imgDoc(['a.png'], false), C: imgDoc(['a.png']) },
+      { images: source(() => Promise.reject(new Error('권한 없음'))) },
+    );
+    const results = await exportAll(['A', 'B', 'C'], fs);
+    expect(results.map((r) => [r.ok, r.warning])).toEqual([
+      [true, '이미지 확인 실패: 권한 없음'],
+      [true, ''],
+      [true, '이미지 확인 실패: 권한 없음'],
+    ]);
+  });
+  it('image 열이 없으면 exportAll은 훑지 않는다', async () => {
+    const refresh = vi.fn(() => Promise.reject(new Error('x')));
+    const src: LibrarySource = { get: refresh, refresh, peek: () => null, subscribe: () => () => {} };
+    const { fs } = makeFs({ A: imgDoc(['a.png'], false) }, { images: src });
+    await exportAll(['A'], fs);
+    expect(refresh).not.toHaveBeenCalled();
   });
 });

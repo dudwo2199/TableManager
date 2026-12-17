@@ -58,9 +58,14 @@ describe('createLibrarySource', () => {
       .mockResolvedValue(fresh);
     const src = createLibrarySource(assets, scan);
     const g = src.get();
-    await src.refresh();
-    expect(src.peek()).toBe(fresh);
+    const r = src.refresh();
+    // 훑기는 한 번에 하나: 첫 훑기가 끝나야 새로 훑는다.
+    await Promise.resolve();
+    expect(scan).toHaveBeenCalledTimes(1);
     resolveFirst(stale);
+    expect(await r).toBe(fresh);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(src.peek()).toBe(fresh);
     expect(await g).toBe(fresh);
     expect(src.peek()).toBe(fresh);
     expect(stale.dispose).toHaveBeenCalledTimes(1);
@@ -73,6 +78,24 @@ describe('createLibrarySource', () => {
     await src.get();
     const [a, b] = await Promise.all([src.refresh(), src.refresh()]);
     expect(a).toBe(b);
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('첫 get이 실패해도 그 뒤에 이어 붙인 refresh는 훑는다', async () => {
+    const fresh = fakeLib();
+    let rejectFirst!: (e: Error) => void;
+    const scan = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<ImageLibrary>((_r, j) => { rejectFirst = j; }))
+      .mockResolvedValue(fresh);
+    const src = createLibrarySource(assets, scan);
+    const g = src.get();
+    const r = src.refresh();
+    await Promise.resolve();
+    expect(scan).toHaveBeenCalledTimes(1);
+    rejectFirst(new Error('실패'));
+    expect(await r).toBe(fresh);
+    expect(await g).toBe(fresh);
     expect(scan).toHaveBeenCalledTimes(2);
   });
 });

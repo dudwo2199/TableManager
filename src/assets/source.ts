@@ -17,13 +17,28 @@ export function createLibrarySource(
   /** 가장 최근에 시작한 훑기. 끝나면 null. */
   let latest: Promise<ImageLibrary> | null = null;
   let refreshing: Promise<ImageLibrary> | null = null;
+  /** 가장 최근 훑기 자체(결과 처리 전). 다음 훑기는 이것이 끝난 뒤에 시작한다. */
+  let scanning: Promise<unknown> | null = null;
   let gen = 0;
   const subs = new Set<() => void>();
 
-  // 훑기를 시작한다. 더 새 훑기가 시작됐다면 이 결과는 버리고(dispose) 최신 것을 돌려준다.
+  // 훑기를 시작한다. 앞선 훑기가 아직 돌면 그것이 끝난 뒤에 훑어 한 번에 하나만 돈다.
+  // 더 새 훑기가 시작됐다면 이 결과는 버리고(dispose) 최신 것을 돌려준다.
   function start(notify: boolean): Promise<ImageLibrary> {
     const g = ++gen;
-    const p: Promise<ImageLibrary> = scan(assets).then(
+    const after = scanning;
+    const run: Promise<ImageLibrary> = after
+      ? after.then(
+          () => scan(assets),
+          () => scan(assets),
+        )
+      : scan(assets);
+    scanning = run;
+    const settled = () => {
+      if (scanning === run) scanning = null;
+    };
+    run.then(settled, settled);
+    const p: Promise<ImageLibrary> = run.then(
       (lib) => {
         if (g !== gen) {
           lib.dispose();
@@ -37,8 +52,9 @@ export function createLibrarySource(
         return lib;
       },
       (e) => {
-        // 실패하면 다음 get이 다시 시도한다.
+        // 실패하면 다음 get이 다시 시도한다. 더 새 훑기가 있으면 그 결과를 기다린다.
         if (latest === p) latest = null;
+        if (g !== gen && latest) return latest;
         throw e;
       },
     );

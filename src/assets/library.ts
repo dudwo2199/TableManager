@@ -128,7 +128,14 @@ export class ImageLibrary {
     if (found.length > 1) return { kind: 'duplicate', dirs: found.map((e) => e.dir).sort() };
     const entry = found[0];
     if (ref.slice === null) return { kind: 'ok', entry, slice: null };
-    const slice = (await this.slices(entry)).find((s) => s.name === ref.slice);
+    let list: SpriteSlice[];
+    try {
+      list = await this.slices(entry);
+    } catch {
+      // 파일 하나를 못 읽어도(옛 핸들, 다시 가져오는 중) 그 값만 없음으로 보고 나머지 검사는 이어 간다.
+      return { kind: 'missing' };
+    }
+    const slice = list.find((s) => s.name === ref.slice);
     return slice ? { kind: 'ok', entry, slice } : { kind: 'missing' };
   }
 
