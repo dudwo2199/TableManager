@@ -67,7 +67,7 @@ async function subDir(
   return dir;
 }
 
-function isBadDir(value: string): boolean {
+export function isBadDir(value: string): boolean {
   return value === '' || value.startsWith('/') || /^[A-Za-z]:/.test(value) || value.includes('..') || value.includes('\\');
 }
 

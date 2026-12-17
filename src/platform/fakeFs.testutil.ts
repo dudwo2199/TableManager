@@ -71,6 +71,10 @@ export function handle(d: Dir, extra: Record<string, unknown> = {}): FileSystemD
           return {
             lastModified: stampOf(d, name),
             size: bytes.byteLength,
+            slice(start: number, end: number) {
+              const part = bytes.slice(start, end);
+              return { async arrayBuffer() { return part.buffer; } };
+            },
             async arrayBuffer() {
               return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
             },
