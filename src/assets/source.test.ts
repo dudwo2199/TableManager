@@ -47,4 +47,32 @@ describe('createLibrarySource', () => {
     expect(await src.get()).toBe(ok);
     expect(scan).toHaveBeenCalledTimes(2);
   });
+
+  it('첫 get이 끝나기 전에 refresh가 끝나도 새 색인이 남고 옛 것은 dispose된다', async () => {
+    const stale = fakeLib();
+    const fresh = fakeLib();
+    let resolveFirst!: (l: ImageLibrary) => void;
+    const scan = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<ImageLibrary>((r) => { resolveFirst = r; }))
+      .mockResolvedValue(fresh);
+    const src = createLibrarySource(assets, scan);
+    const g = src.get();
+    await src.refresh();
+    expect(src.peek()).toBe(fresh);
+    resolveFirst(stale);
+    expect(await g).toBe(fresh);
+    expect(src.peek()).toBe(fresh);
+    expect(stale.dispose).toHaveBeenCalledTimes(1);
+    expect(fresh.dispose).not.toHaveBeenCalled();
+  });
+
+  it('refresh가 겹치면 진행 중인 것을 같이 쓴다', async () => {
+    const scan = vi.fn(async () => fakeLib());
+    const src = createLibrarySource(assets, scan);
+    await src.get();
+    const [a, b] = await Promise.all([src.refresh(), src.refresh()]);
+    expect(a).toBe(b);
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
 });
