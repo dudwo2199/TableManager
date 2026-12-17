@@ -1,9 +1,13 @@
+import { checkImages, hasImageOutput } from '../assets/check';
+import type { LibrarySource } from '../assets/source';
 import { computeDoc } from '../formula/engine';
 import { KgtmFormatError } from '../kgtm/format';
 import type { KgtmDoc } from '../kgtm/types';
 import { convertTable, ExportError } from './convert';
 
 export interface ExportFs {
+  /** 이미지 색인. 에셋 폴더를 고르지 않았으면 null. */
+  images: LibrarySource | null;
   dataDirName: string;
   /** 없으면 null. 형식이 틀리면 KgtmFormatError를 던진다. */
   readTable(name: string): Promise<KgtmDoc | null>;
@@ -17,6 +21,7 @@ export interface ExportResult {
   message: string;
   sheets: number;
   rows: number;
+  /** 여러 줄이면 \n으로 잇는다. 복사 실패가 있으면 첫 줄. */
   warning: string;
 }
 
@@ -44,8 +49,10 @@ async function exportOneInner(name: string, fs: ExportFs): Promise<ExportResult>
   if (doc === null) return fail(name, `${fs.dataDirName}/${name}.kgtm 파일 없음`);
 
   let converted: ReturnType<typeof convertTable>;
+  let sheets: ReturnType<typeof computeDoc>;
   try {
-    converted = convertTable(computeDoc(doc));
+    sheets = computeDoc(doc);
+    converted = convertTable(sheets);
   } catch (e) {
     if (e instanceof ExportError) return fail(name, e.message);
     throw e;
@@ -58,15 +65,27 @@ async function exportOneInner(name: string, fs: ExportFs): Promise<ExportResult>
     return fail(name, `JSON 저장 실패: ${errText(e)}`);
   }
 
-  let warning = '';
+  const warnings: string[] = [];
   if (fs.copy !== null) {
     try {
       await fs.copy.write(fileName, converted.json);
     } catch {
-      warning = `복사 실패: ${fs.copy.dirName}`;
+      warnings.push(`복사 실패: ${fs.copy.dirName}`);
     }
   }
-  return { name, ok: true, message: '완료', sheets: converted.sheets, rows: converted.rows, warning };
+  // 이미지 검사는 JSON을 다 쓴 뒤에 한다. 실패해도 내보내기는 성공이다.
+  if (hasImageOutput(doc, sheets)) {
+    if (fs.images === null) {
+      warnings.push('이미지 확인 건너뜀 (Unity 에셋 폴더를 골라 주세요)');
+    } else {
+      try {
+        warnings.push(...(await checkImages(doc, sheets, await fs.images.get())));
+      } catch (e) {
+        warnings.push(`이미지 확인 실패: ${errText(e)}`);
+      }
+    }
+  }
+  return { name, ok: true, message: '완료', sheets: converted.sheets, rows: converted.rows, warning: warnings.join('\n') };
 }
 
 export async function exportOne(name: string, fs: ExportFs): Promise<ExportResult> {

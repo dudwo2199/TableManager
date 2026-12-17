@@ -224,9 +224,16 @@ export default function ExportPanel({
   );
 }
 
+/** 경고는 이 줄 수까지만 보인다. */
+const MAX_WARN_LINES = 20;
+
 function successLine(r: ExportResult, copy: CopyState): string {
   const base = `시트 ${r.sheets}개, ${r.rows}행.`;
-  if (r.warning !== '') return `${base} ${r.warning}`;
+  if (r.warning !== '') {
+    const lines = r.warning.split('\n');
+    const shown = lines.length > MAX_WARN_LINES ? [...lines.slice(0, MAX_WARN_LINES), `… 외 ${lines.length - MAX_WARN_LINES}개`] : lines;
+    return `${base}\n${shown.join('\n')}`;
+  }
   if (copy === 'done') return `${base} Unity 폴더에도 복사했어요.`;
   if (copy === 'skipped-no-assets') return `${base} Unity 폴더에는 복사하지 않았어요(에셋 폴더 권한 필요).`;
   return base;

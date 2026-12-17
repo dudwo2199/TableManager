@@ -276,6 +276,7 @@ input[type='checkbox'] {
 
 .item-sub {
   color: var(--dim);
+  white-space: pre-line;
 }
 
 .item-msg {

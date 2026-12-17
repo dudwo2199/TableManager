@@ -7,6 +7,9 @@ import { parseKgtm } from '../kgtm/format';
 import type { KgtmDoc } from '../kgtm/types';
 import { importXlsx } from '../xlsx/importXlsx';
 import { ExportError } from './convert';
+import type { LibrarySource } from '../assets/source';
+import { ImageLibrary } from '../assets/library';
+import { dir, handle } from '../platform/fakeFs.testutil';
 import { exportAll, exportOne, type ExportFs, type Progress } from './runner';
 
 const FIX = join(__dirname, '../../tests/fixtures');
@@ -29,12 +32,13 @@ interface Fake {
 
 function makeFs(
   files: Record<string, KgtmDoc | typeof BROKEN>,
-  opts: { writeThrows?: unknown; copy?: 'none' | 'ok' | 'fail'; readThrows?: unknown } = {},
+  opts: { writeThrows?: unknown; copy?: 'none' | 'ok' | 'fail'; readThrows?: unknown; images?: LibrarySource | null } = {},
 ): Fake {
   const written = new Map<string, string>();
   const copied = new Map<string, string>();
   const copyMode = opts.copy ?? 'ok';
   const fs: ExportFs = {
+    images: opts.images ?? null,
     dataDirName: 'Data',
     readTable: async (n) => {
       if (opts.readThrows !== undefined) throw opts.readThrows;
@@ -151,5 +155,56 @@ describe('exportAll', () => {
     if (first.type === 'table') expect(first.name).toBe('BAD');
     const done = events[3];
     if (done.type === 'done') expect(done.result).toBe(results[1]);
+  });
+});
+
+describe('이미지 검사', () => {
+  const imgDoc = (values: (string | null)[], image = true): KgtmDoc => ({
+    format: 'tablemanager-table',
+    version: 1,
+    sheets: [
+      {
+        name: 'S',
+        columns: [{}, image ? { type: 'image' } : {}],
+        frozen: { rows: 0, cols: 0 },
+        rows: [[null, 1], [null, null], [null, null], [null, 'icon'], ...values.map((v) => [null, v])],
+      },
+    ],
+  });
+  const header = new Uint8Array(24);
+  header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const source = (get: () => Promise<ImageLibrary>): LibrarySource => ({
+    get,
+    refresh: get,
+    peek: () => null,
+    subscribe: () => () => {},
+  });
+  const okSource = () =>
+    source(() => ImageLibrary.scan(handle(dir({ Icons: dir({ 'a.png': header }), Other: dir({ 'a.png': header }) }))));
+
+  it('images가 null이면 건너뜀 경고, image 열이 없으면 경고 없음', async () => {
+    const a = await exportOne('T', makeFs({ T: imgDoc(['a.png']) }).fs);
+    expect(a).toMatchObject({ ok: true, warning: '이미지 확인 건너뜀 (Unity 에셋 폴더를 골라 주세요)' });
+    const b = await exportOne('T', makeFs({ T: imgDoc(['a.png'], false) }).fs);
+    expect(b).toMatchObject({ ok: true, warning: '' });
+  });
+  it('images가 있으면 경고가 줄로 붙고 JSON은 그대로', async () => {
+    const withCheck = makeFs({ T: imgDoc(['a.png', 'zzz.png']) }, { images: okSource() });
+    const r = await exportOne('T', withCheck.fs);
+    expect(r.ok).toBe(true);
+    expect(r.warning).toBe('S!B5: 같은 이름 이미지 2개 (Icons, Other)\nS!B6: 이미지 없음 (zzz.png)');
+    const without = makeFs({ T: imgDoc(['a.png', 'zzz.png']) });
+    await exportOne('T', without.fs);
+    expect(withCheck.written.get('T.json')).toBe(without.written.get('T.json'));
+  });
+  it('get이 실패해도 ok', async () => {
+    const { fs } = makeFs({ T: imgDoc(['a.png']) }, { images: source(() => Promise.reject(new Error('권한 없음'))) });
+    const r = await exportOne('T', fs);
+    expect(r).toMatchObject({ ok: true, warning: '이미지 확인 실패: 권한 없음' });
+  });
+  it('복사 실패가 첫 줄', async () => {
+    const { fs } = makeFs({ T: imgDoc(['zzz.png']) }, { images: okSource(), copy: 'fail' });
+    const r = await exportOne('T', fs);
+    expect(r.warning).toBe('복사 실패: Client\nS!B5: 이미지 없음 (zzz.png)');
   });
 });

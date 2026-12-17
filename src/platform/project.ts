@@ -1,4 +1,5 @@
 import { ExportError } from '../export/convert';
+import type { LibrarySource } from '../assets/source';
 import type { ExportFs } from '../export/runner';
 import { parseKgtm, serializeKgtm } from '../kgtm/format';
 import type { KgtmDoc } from '../kgtm/types';
@@ -195,10 +196,15 @@ export async function readDataXlsx(
  * 내보내기용 파일 접근. 읽기는 `<dataDir>/<이름>.kgtm`, 쓰기는 `<exportDir>`(없으면 만든다).
  * Unity 복사는 에셋 폴더가 있고 `unity.copyDir`이 올바를 때만: `assets/<copyDir>`가 이미 있어야 하고 중간 폴더는 만들지 않는다.
  */
-export function projectExportFs(p: ProjectFolder, assets: FileSystemDirectoryHandle | null): ExportFs {
+export function projectExportFs(
+  p: ProjectFolder,
+  assets: FileSystemDirectoryHandle | null,
+  images: LibrarySource | null = null,
+): ExportFs {
   const { copyDir } = p.settings.unity;
   const segments = copyDirError(p.settings) === null ? copyDir.split('/').filter((s) => s !== '') : [];
   return {
+    images,
     dataDirName: p.settings.dataDir,
     readTable: (name) => readTable(p, name),
     async writeExport(fileName, text) {

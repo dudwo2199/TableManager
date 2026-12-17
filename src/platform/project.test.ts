@@ -252,6 +252,13 @@ describe('projectExportFs', () => {
     await fs.writeExport('Item.json', '[1]');
     expect((root.children.get('Out') as Dir).children.get('Item.json')).toBe('[1]');
   });
+  it('images는 넘긴 LibrarySource 그대로, 기본은 null', async () => {
+    const root = dir({ 'tablemanager.json': JSON.stringify({ dataDir: 'Tables', exportDir: 'Out' }), Tables: dir() });
+    const p = await openProject(root);
+    const src = { get: async () => null, refresh: async () => null, peek: () => null, subscribe: () => () => {} } as never;
+    expect(projectExportFs(p, null, src).images).toBe(src);
+    expect(projectExportFs(p, null).images).toBeNull();
+  });
   it('copy는 에셋 폴더나 copyDir이 없거나 형식이 틀리면 null', async () => {
     expect((await setup(null, 'A/B')).fs.copy).toBeNull();
     expect((await setup(dir(), '')).fs.copy).toBeNull();

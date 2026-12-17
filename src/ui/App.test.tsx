@@ -70,6 +70,7 @@ function makeDeps(o: Opts = {}) {
     tableExists: vi.fn(async () => false),
     tableStamp: vi.fn(async () => null),
     projectExportFs: vi.fn((_p: ProjectFolder, assets: FileSystemDirectoryHandle | null) => ({
+      images: null,
       dataDirName: 'Data',
       readTable: async () => null,
       writeExport: async () => {},

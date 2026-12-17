@@ -3,10 +3,10 @@ import { formatPyNumber, toPyJson, type JsonValue } from './pyJson';
 import { formatTemporal } from './temporal';
 import type { RawCell, SheetData } from './sheet';
 
-const FLAG_ROW = 1;
+export const FLAG_ROW = 1;
 const FIELD_ROW = 4;
-const DATA_START_ROW = 5;
-const SKIP_SHEET = 'def';
+export const DATA_START_ROW = 5;
+export const SKIP_SHEET = 'def';
 
 export class ExportError extends Error {}
 export type Row = Map<string, JsonValue>;
