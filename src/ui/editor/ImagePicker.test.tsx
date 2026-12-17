@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ImageLibrary, PngEntry } from '../../assets/library';
 import type { SpriteSlice } from '../../assets/meta';
@@ -28,7 +28,7 @@ function fakeLibrary(entries: PngEntry[] = [entry('a.png', 'Icons', true), entry
     find: (name: string, imageDir = '') =>
       entries.filter((e) => e.name === name && (imageDir === '' || e.dir === imageDir || e.dir.startsWith(imageDir + '/'))),
     slices: vi.fn(async (e: PngEntry) => table[`${e.dir}/${e.name}`] ?? []),
-    thumbnail: vi.fn(async (e: PngEntry, s: SpriteSlice | null) => `blob:${e.dir}/${e.name}#${s?.name ?? ''}`),
+    thumbnail: vi.fn(async (e: PngEntry, s: SpriteSlice | null): Promise<string | null> => `blob:${e.dir}/${e.name}#${s?.name ?? ''}`),
   };
   return lib as typeof lib & ImageLibrary;
 }
@@ -189,5 +189,87 @@ describe('ImagePicker', () => {
     expect(screen.getByText('이미지 폴더를 읽지 못했어요 (권한 없음)')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: '새로 고침' }));
     expect(source.refresh).toHaveBeenCalled();
+  });
+});
+
+describe('ImagePicker 새로 고침', () => {
+  /** 늦게 끝나는 Promise. */
+  function later<T>() {
+    let release!: (v: T) => void;
+    const p = new Promise<T>((r) => (release = r));
+    return { p, release };
+  }
+
+  it('새 색인 알림을 받으면 다시 읽고, 옛 색인의 늦은 결과가 새 결과를 지우지 않는다', async () => {
+    const old = fakeLibrary();
+    const thumbLate = later<string | null>();
+    const slicesLate = later<SpriteSlice[]>();
+    old.thumbnail.mockImplementation(async (e: PngEntry) => (e.name === 'b.png' ? thumbLate.p : `blob:old/${e.name}`));
+    old.slices.mockImplementation(() => slicesLate.p);
+    const fresh = fakeLibrary([entry('a.png', 'Icons', true), entry('c.png', 'Icons')]);
+    fresh.thumbnail.mockImplementation(async (e: PngEntry) => `blob:new/${e.name}`);
+
+    let lib: ImageLibrary = old;
+    const subs = new Set<() => void>();
+    const source: LibrarySource = {
+      get: vi.fn(async () => lib),
+      refresh: vi.fn(async () => {
+        lib = fresh;
+        subs.forEach((fn) => fn());
+        return fresh;
+      }),
+      peek: () => lib,
+      subscribe: (fn) => {
+        subs.add(fn);
+        return () => subs.delete(fn);
+      },
+    };
+    const { user } = open({ source });
+    await act(async () => {});
+    expect(names()).toEqual(['a.png', 'b.png']);
+
+    await user.click(screen.getByRole('button', { name: '새로 고침' }));
+    await act(async () => {});
+    await act(async () => {});
+    expect(source.refresh).toHaveBeenCalled();
+    expect(names()).toEqual(['a.png', 'c.png']);
+    const thumbOf = (name: string) => screen.getByRole('option', { name }).querySelector('img')?.getAttribute('src');
+    expect(thumbOf('a.png')).toBe('blob:new/a.png');
+    expect(screen.getByRole('button', { name: '조각 1개' })).toBeTruthy();
+
+    // 옛 색인의 결과가 이제야 도착한다.
+    await act(async () => {
+      thumbLate.release('blob:old/b.png');
+      slicesLate.release([]);
+    });
+    expect(thumbOf('a.png')).toBe('blob:new/a.png');
+    expect(thumbOf('c.png')).toBe('blob:new/c.png');
+    expect(screen.getByRole('button', { name: '조각 1개' })).toBeTruthy();
+  });
+
+  it('스크롤한 뒤 새로 고침해도 목록 맨 위가 보인다', async () => {
+    const many = Array.from({ length: 200 }, (_, i) => entry(`i${String(i).padStart(3, '0')}.png`, 'Icons'));
+    const source = fakeSource(fakeLibrary(many));
+    const { user } = open({ source });
+    await act(async () => {});
+    const list = () => document.querySelector<HTMLElement>('.ip-list')!;
+    Object.defineProperty(list(), 'scrollTop', { value: 2000, configurable: true, writable: true });
+    fireEvent.scroll(list());
+    expect(names()).not.toContain('i000.png');
+
+    await user.click(screen.getByRole('button', { name: '새로 고침' }));
+    await act(async () => {});
+    expect(names()).toContain('i000.png');
+  });
+
+  it('검색으로 고른 항목이 가려지면 [고르기]가 꺼진다', async () => {
+    const { user, onPick } = open({ current: 'b.png' });
+    await act(async () => {});
+    const pick = screen.getByRole('button', { name: '고르기' }) as HTMLButtonElement;
+    expect(pick.disabled).toBe(false);
+    await user.type(screen.getByLabelText('이름 검색'), 'a');
+    expect(pick.disabled).toBe(true);
+    await user.keyboard('{Enter}');
+    expect(onPick).not.toHaveBeenCalled();
   });
 });

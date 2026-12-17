@@ -153,8 +153,14 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
     return asked.current;
   };
   const slicesOf = (e: PngEntry) => (slices.lib === lib ? slices.map.get(entryKey(e)) : undefined);
-  const put = <T,>(set: (f: (s: PerLib<T>) => PerLib<T>) => void, l: ImageLibrary, key: string, v: T) =>
+  // 가장 최근에 받은 색인. 읽는 중(null)에도 지우지 않아, 같은 색인을 다시 받으면 결과를 그대로 쓴다.
+  const latestLib = useRef<ImageLibrary | null>(null);
+  if (lib) latestLib.current = lib;
+  // 옛 색인의 결과가 늦게 와도 새 색인의 결과를 지우지 않게 버린다.
+  const put = <T,>(set: (f: (s: PerLib<T>) => PerLib<T>) => void, l: ImageLibrary, key: string, v: T) => {
+    if (l !== latestLib.current) return;
     set((s) => ({ lib: l, map: new Map(s.lib === l ? s.map : []).set(key, v) }));
+  };
 
   const loadSlices = (l: ImageLibrary, e: PngEntry): Promise<SpriteSlice[]> => {
     const a = askedOf(l);
@@ -231,18 +237,19 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
   const listRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [scrollTop, setScrollTop] = useState(0);
-  const hasList = lib !== null;
   useLayoutEffect(() => {
     const el = listRef.current;
     if (!el) return;
     const read = () =>
       setSize((s) => (s.width === el.clientWidth && s.height === el.clientHeight ? s : { width: el.clientWidth, height: el.clientHeight }));
     read();
+    // 목록이 다시 생기면(새로 고침·오류 뒤) 스크롤은 처음 위치다. 남은 값을 맞춘다.
+    setScrollTop(el.scrollTop);
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hasList]);
+  }, [lib]);
   const vp = size.width > 0 && size.height > 0 ? size : FALLBACK;
   const cols = Math.max(1, Math.floor(vp.width / CELL_W));
   const totalRows = Math.ceil(items.length / cols);
@@ -274,7 +281,8 @@ export default function ImagePicker({ source, imageDir, current, onPick, onClose
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lib, visibleSig]);
 
-  const selected = chosen === undefined ? null : chosen;
+  // 검색·폴더로 가려진 항목은 고르지 않는다(보이지 않는 것을 Enter·[고르기]로 고르지 않게).
+  const selected = chosen && items.some((it) => it.key === chosen.key) ? chosen : null;
   const pickSelected = () => {
     if (selected) onPick(selected.value);
   };
