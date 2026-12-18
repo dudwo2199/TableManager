@@ -22,7 +22,11 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) 
   useEffect(() => {
     const buttons = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
     buttons()[0]?.focus();
+    // 메뉴를 연 오른쪽 클릭이 아직 window까지 올라가는 중에 이 effect가 돌 수 있다.
+    // 그 이벤트는 열린 뒤의 이벤트가 아니므로 무시한다.
+    const opening = window.event;
     const away = (e: Event) => {
+      if (e === opening) return;
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
     window.addEventListener('mousedown', away);

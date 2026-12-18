@@ -72,6 +72,14 @@ test('이미지 열: 에셋 폴더를 고르면 썸네일이 보이고, 더블�
   await page.getByRole('button', { name: /^ITEM/ }).click();
   await expect(page.locator('td[data-addr="B5"] [data-image="off"]')).toBeVisible();
 
+  // 열 머리를 오른쪽 클릭하면 메뉴가 열리고, 이미지 열 셀도 메뉴가 열린다.
+  await page.locator('th[data-col="2"]').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: '열 설정…' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('td[data-addr="B5"]').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: '이미지 고르기…' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
   // 2. 내보내기 창에서 에셋 폴더를 고르면 B5는 썸네일이 보이고 B7은 없다고 나온다.
   await page.getByRole('button', { name: '내보내기' }).click();
   const dialog = page.getByRole('dialog', { name: 'JSON 내보내기' });
